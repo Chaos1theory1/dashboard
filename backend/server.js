@@ -1007,7 +1007,11 @@ app.get('/api/dashboard/summary', async (req, res) => {
           FROM iso_petris p
           LEFT JOIN last_j lj ON lj.petri_id=p.id
           WHERE p.phase=3 AND p.deleted_at IS NULL
-            AND (COALESCE(lj.is_pickable,FALSE)=TRUE OR COALESCE((lj.choices->>'is_pickable')::boolean,FALSE)=TRUE)
+            AND (
+        UPPER(COALESCE(p.status,'')) IN ('VALIDE','VALIDÉ','VALIDÉ_P3')
+        OR COALESCE(lj.is_pickable,FALSE)=TRUE
+        OR COALESCE((lj.choices->>'is_pickable')::boolean,FALSE)=TRUE
+      )
         )
         ${adminExtrasSql}
         SELECT petri.active AS petri_active,petri.total AS petri_total,
@@ -4838,8 +4842,10 @@ app.get('/api/lc-workflow/p3-ready', async (req, res) => {
       )
       SELECT p.id AS petri_id, p.isolement_id, p.phase, p.j0, p.status,
              i.code AS iso_code, i.champignon, i.origine, i.cycle_type,
+             GREATEST(0, CURRENT_DATE - p.j0::date)::int AS current_day,
              lj.day_index AS last_day, lj.image_url AS last_image_url, lj.visual_note20,
              COALESCE(lj.is_pickable, false) AS is_pickable,
+             (UPPER(COALESCE(p.status,'')) IN ('VALIDE','VALIDÉ','VALIDÉ_P3')) AS is_validated,
              COALESCE((lj.choices->>'is_pickable')::boolean, false) AS choices_pickable,
              (SELECT COUNT(*)::int FROM solution_nutritive sn WHERE sn.isolation_id=i.id) AS solutions_count,
              COALESCE((
@@ -4857,7 +4863,11 @@ app.get('/api/lc-workflow/p3-ready', async (req, res) => {
       LEFT JOIN last_j lj ON lj.petri_id=p.id
       WHERE p.phase=3
         AND p.deleted_at IS NULL
-        AND (COALESCE(lj.is_pickable, false) = true OR COALESCE((lj.choices->>'is_pickable')::boolean, false) = true)
+        AND (
+          UPPER(COALESCE(p.status,'')) IN ('VALIDE','VALIDÉ','VALIDÉ_P3')
+          OR COALESCE(lj.is_pickable, false) = true
+          OR COALESCE((lj.choices->>'is_pickable')::boolean, false) = true
+        )
       ORDER BY p.created_at DESC, p.id DESC
       LIMIT 300
     `);
@@ -4992,12 +5002,13 @@ app.post('/api/lc-workflow/lots', async (req, res) => {
     `, [sourcePetriId]);
     let last = lastObsRes.rows[0] || {};
     let choicePickable = !!(last.choices && (last.choices.is_pickable || last.choices.mycelium_pickable));
-    if (!last.is_pickable && !choicePickable) {
+    let src = srcRes.rows[0];
+    const validatedP3 = ['VALIDE','VALIDÉ','VALIDÉ_P3'].includes(String(src.status || '').toUpperCase());
+    if (!validatedP3 && !last.is_pickable && !choicePickable) {
       await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'Transfert refusé : le P3 doit être piquable actif dans le journal.' });
+      return res.status(400).json({ error: 'Transfert refusé : le P3 doit être validé ou piquable actif dans le journal.' });
     }
 
-    let src = srcRes.rows[0];
     let needMl = nbPots * volumeMl;
     if (Number(src.volume_final_ml || 0) < needMl) {
       await client.query('ROLLBACK');
@@ -6133,7 +6144,11 @@ async function getValidatedP3Selection(petriId) {
     WHERE p.id=$1
       AND p.phase=3
       AND p.deleted_at IS NULL
-      AND (COALESCE(lj.is_pickable,FALSE)=TRUE OR COALESCE((lj.choices->>'is_pickable')::boolean,FALSE)=TRUE)
+      AND (
+        UPPER(COALESCE(p.status,'')) IN ('VALIDE','VALIDÉ','VALIDÉ_P3')
+        OR COALESCE(lj.is_pickable,FALSE)=TRUE
+        OR COALESCE((lj.choices->>'is_pickable')::boolean,FALSE)=TRUE
+      )
     LIMIT 1
   `,[id]);
   return q.rows[0] || null;

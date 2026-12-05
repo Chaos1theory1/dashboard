@@ -844,6 +844,24 @@
   .lc-delete-evidence-actions,.lc-delete-actions{flex-direction:column;}
   .lc-delete-file-btn,.lc-delete-cancel,.lc-delete-submit{width:100%;}
 }
+
+/* === LC SOURCE SELECTION: ISOLATION -> P3 VALIDÉ === */
+.lc-source-card{background:#fff;padding:22px;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.07);margin-bottom:24px}
+.lc-source-card h4{margin:0 0 16px;font-weight:900;color:#222}
+.lc-source-label{display:block!important;position:static!important;margin:0 0 6px!important;font-size:12px!important;font-weight:900!important;color:#445048!important}
+.lc-source-select{width:100%;height:44px;border:1px solid #b9d8c3;border-radius:9px;padding:8px 11px;background:#fff;margin-bottom:16px}
+.lc-source-section-title{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:#69756d;font-weight:900;margin:6px 0 10px}
+.lc-p3-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.lc-p3-card{border:1px solid #dfe7e1;background:#f8fbf9;border-radius:11px;padding:12px;cursor:pointer;transition:.15s}
+.lc-p3-card:hover{border-color:#85c99a;box-shadow:0 5px 14px rgba(47,163,90,.10)}
+.lc-p3-card.selected{background:#e8f8f0;border:2px solid var(--green)}
+.lc-p3-card-title{font-weight:900;color:#1f7a41;font-size:13px;margin-bottom:5px}
+.lc-p3-card-meta{font-size:11px;line-height:1.45;color:#637069}
+.lc-p3-card-badges{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}
+.lc-p3-empty{padding:12px;border-radius:9px;background:#fff3cd;color:#856404;border-left:4px solid #ffc107;font-size:12px;font-weight:800}
+.lc-selected-source{display:none;margin-top:12px;padding:10px 12px;border-radius:9px;background:#e8f8f0;border-left:4px solid var(--green);color:#145c2f;font-size:12px;font-weight:900}
+.lc-selected-source.show{display:block}
+
 </style>
 
 <style id="mtd-shell-prepaint-guard">
@@ -892,21 +910,21 @@
 
     <div id="lc-scan-inline-msg" class="lc-scan-inline-msg"></div>
   </div>
+      <div class="lc-source-card" id="lc-source-selection">
+        <h4>🧬 Sélection isolation → P3 validé → création LC</h4>
+        <label class="lc-source-label" for="lc-isolation-select">Isolation de travail</label>
+        <select id="lc-isolation-select" class="lc-source-select">
+          <option value="">Chargement des isolations...</option>
+        </select>
 
+        <div class="lc-source-section-title">P3 validés dans l’isolation sélectionnée</div>
+        <div id="lc-valid-p3-container" class="lc-p3-grid"></div>
 
-
-      <div class="banniere-historique">
-        <h3>📦 Stock des P3 piquables</h3>
-        <div class="banniere-historique-table">
-          <table>
-            <thead><tr><th>P3</th><th>Isolation</th><th>Type champignon</th><th>Jour</th><th>Solutions nutritives disponibles</th><th>Statut</th></tr></thead>
-            <tbody id="p3-ready-body"><tr><td colspan="6" style="text-align:center;">Chargement...</td></tr></tbody>
-          </table>
+        <div id="alert-selected" class="lc-selected-source">
+          ✅ P3 sélectionné : <strong id="selected-label">—</strong>
         </div>
+        <div class="alert-required" id="alert-required">⚠️ Sélectionnez d’abord une isolation puis un P3 validé.</div>
       </div>
-
-      <div class="alert-selected" id="alert-selected">✅ P3 sélectionné : <strong id="selected-label">—</strong></div>
-      <div class="alert-required" id="alert-required">⚠️ Sélectionnez un P3 dans le stock avant de continuer.</div>
 
       <div class="row lc-main-actions-row">
         <div class="col-12">
@@ -1128,7 +1146,7 @@
 
 <script>
 let API_BASE=window.location.origin;
-let selectedP3=null,p3Rows=[],solutions=[];
+let selectedP3=null,p3Rows=[],solutions=[],selectedLcIsolationId=0;
 let lcLotsCache=[],lcLotsPage=1,expandedLcLotId=null,lcLotsLoadToken=0;
 const LC_LOTS_PAGE_SIZE=10;
 const expandedLcPotsCache=new Map();
@@ -1138,7 +1156,7 @@ function esc(s){return String(s??'').replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&l
 async function getJSON(path){let r=await fetch(API_BASE+path);let j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Erreur API');return j}
 async function postJSON(path,payload){const r=await fetch(API_BASE+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Erreur API');return j}
 function hidePanels(){document.querySelectorAll('.section-panel').forEach(x=>x.classList.remove('show'))}
-function requireP3(){if(selectedP3)return true;document.getElementById('alert-required').classList.add('show');return false}
+function requireP3(){if(selectedP3)return true;document.getElementById('alert-required').classList.add('show');document.getElementById('lc-source-selection')?.scrollIntoView({behavior:'smooth',block:'center'});return false}
 function statusLabel(s){let x=String(s||'pret').toLowerCase();return ({pret:'Prête',en_sterilisation:'En stérilisation',a_verifier:'À vérifier',perimee:'Périmée'})[x]||s||'—'}
 function statusBadge(s){const x=String(s||'pret').toLowerCase();let cls=x==='pret'?'ok':(x==='perimee'?'bad':'warn');return `<span class="badge-pill ${cls}">${esc(statusLabel(x))}</span>`}
 function fillCompoDefault(){
@@ -1264,31 +1282,82 @@ function renderExistingRecipesTable(){
   }).join('');
 }
 
+function lcIsoRows(){
+  const map=new Map();
+  (p3Rows||[]).forEach(p=>{
+    const id=Number(p.isolement_id||0);
+    if(!id)return;
+    if(!map.has(id))map.set(id,{id,code:p.iso_code||('ISO-'+id),champignon:p.champignon||''});
+  });
+  return Array.from(map.values()).sort((a,b)=>String(b.code).localeCompare(String(a.code),'fr'));
+}
+function populateLcIsolationSelect(){
+  const sel=document.getElementById('lc-isolation-select');
+  if(!sel)return;
+  const rows=lcIsoRows();
+  const previous=Number(sel.value||selectedLcIsolationId||0);
+  sel.innerHTML='<option value="">— Choisir une isolation —</option>'+
+    rows.map(x=>`<option value="${x.id}">${esc(x.code)} — ${esc(x.champignon||'—')}</option>`).join('');
+  if(previous && rows.some(x=>x.id===previous)){
+    sel.value=String(previous);
+    selectedLcIsolationId=previous;
+  }else{
+    selectedLcIsolationId=0;
+  }
+}
+function renderLcValidatedP3s(){
+  const box=document.getElementById('lc-valid-p3-container');
+  if(!box)return;
+  if(!selectedLcIsolationId){
+    box.innerHTML='<div class="lc-p3-empty">Choisissez une isolation pour afficher ses P3 validés.</div>';
+    return;
+  }
+  const rows=(p3Rows||[]).filter(p=>Number(p.isolement_id||0)===Number(selectedLcIsolationId));
+  if(!rows.length){
+    box.innerHTML='<div class="lc-p3-empty">Aucun P3 validé disponible pour cette isolation.</div>';
+    return;
+  }
+  box.innerHTML=rows.map(p=>{
+    const id=Number(p.petri_id||0);
+    const selected=selectedP3&&Number(selectedP3.petri_id)===id;
+    const day=p.current_day!=null?p.current_day:(p.last_day!=null?p.last_day:'—');
+    const status=String(p.status||'').toUpperCase();
+    const statusBadge=(status==='VALIDE'||status==='VALIDÉ'||status==='VALIDÉ_P3')
+      ? '<span class="badge-pill ok">Validé</span>'
+      : '<span class="badge-pill info">Piquable</span>';
+    return `<div class="lc-p3-card ${selected?'selected':''}" onclick="selectP3(${id})">
+      <div class="lc-p3-card-title">${esc(p.iso_code||'ISO')} — P3-${id}</div>
+      <div class="lc-p3-card-meta">${esc(p.champignon||'—')}<br>Jour actuel : <strong>J${esc(day)}</strong>${p.visual_note20!=null?' · Note '+esc(p.visual_note20)+'/20':''}</div>
+      <div class="lc-p3-card-badges">${statusBadge}${p.already_transferred?'<span class="badge-pill info">déjà utilisé — réutilisable</span>':'<span class="badge-pill ok">disponible</span>'}</div>
+    </div>`;
+  }).join('');
+}
 async function loadP3Ready(){
-  let tbody=document.getElementById('p3-ready-body');
   try{
     p3Rows=await getJSON('/api/lc-workflow/p3-ready');
-    if(!p3Rows.length){tbody.innerHTML='<tr><td colspan="6" style="text-align:center;">Aucun P3 piquable actif trouvé.</td></tr>';return}
-    tbody.innerHTML=p3Rows.map(p=>`<tr data-id="${p.petri_id}" class="${selectedP3&&selectedP3.petri_id===p.petri_id?'selected':''}">
-      <td><strong>P3-${p.petri_id}</strong></td><td>${esc(p.iso_code)}</td><td>${esc(p.champignon)}</td><td>J${p.last_day??'—'}</td>
-      <td>${renderSolutionsDisponibles(p)}</td>
-      <td>${p.already_transferred?'<span class="badge-pill info">déjà utilisé — transfert possible</span>':'<span class="badge-pill ok">piquable</span>'}</td>
-    </tr>`).join('');
-    tbody.querySelectorAll('tr[data-id]').forEach(tr=>tr.addEventListener('click',()=>selectP3(Number(tr.dataset.id))));
-  }catch(e){tbody.innerHTML=`<tr><td colspan="6" style="text-align:center;color:#721c24;">${esc(e.message)}</td></tr>`}
+    p3Rows=Array.isArray(p3Rows)?p3Rows:[];
+    populateLcIsolationSelect();
+    renderLcValidatedP3s();
+  }catch(e){
+    const box=document.getElementById('lc-valid-p3-container');
+    if(box)box.innerHTML=`<div class="lc-p3-empty">Erreur chargement P3 : ${esc(e.message)}</div>`;
+  }
 }
 async function selectP3(id){
   selectedP3=p3Rows.find(x=>Number(x.petri_id)===Number(id));
   if(!selectedP3)return;
+  selectedLcIsolationId=Number(selectedP3.isolement_id||0);
+  const isoSel=document.getElementById('lc-isolation-select');
+  if(isoSel)isoSel.value=String(selectedLcIsolationId);
+
   document.getElementById('alert-required').classList.remove('show');
   document.getElementById('alert-selected').classList.add('show');
   document.getElementById('selected-label').textContent=`P3-${selectedP3.petri_id} — ${selectedP3.iso_code} / ${selectedP3.champignon}`;
   ['btn-show-create-lc','btn-show-solution','btn-show-protocole'].forEach(id=>document.getElementById(id).disabled=false);
   document.getElementById('lc-p3-readonly').value=`P3-${selectedP3.petri_id} — ${selectedP3.iso_code}`;
   document.getElementById('solution-p3-readonly').value=`${selectedP3.iso_code} · ${selectedP3.champignon}`;
+  renderLcValidatedP3s();
 
-  // A P3 selection defines the LC lot context: reset pagination/expansion and
-  // load only lots whose source_petri_id matches this P3.
   lcLotsPage=1;
   expandedLcLotId=null;
   expandedLcPotsCache.clear();
@@ -1297,7 +1366,6 @@ async function selectP3(id){
     loadSolutions(selectedP3.isolement_id),
     loadLots()
   ]);
-  await loadP3Ready();
 }
 async function loadSolutions(isoId){
   const sel=document.getElementById('solution-select');
@@ -2207,7 +2275,7 @@ function renderLotsPage(){
     filterBadge.classList.toggle('active',!!selectedP3Id);
   }
   if(!selectedP3Id){
-    tbody.innerHTML='<tr><td colspan="7" style="text-align:center;color:#607067;padding:22px;">Sélectionnez un P3 dans « Stock des P3 piquables » pour afficher uniquement ses lots LC.</td></tr>';
+    tbody.innerHTML='<tr><td colspan="7" style="text-align:center;color:#607067;padding:22px;">Sélectionnez une isolation puis un P3 validé pour afficher uniquement les lots LC issus de ce P3.</td></tr>';
     updateLcLotsPagination();
     return;
   }
@@ -2403,6 +2471,20 @@ document.addEventListener('DOMContentLoaded',()=>{
   document.getElementById('btn-save-solution').addEventListener('click',createSolution);
   document.getElementById('btn-print-solution').addEventListener('click',printSolution);
   document.getElementById('btn-create-lc').addEventListener('click',createLcLot);
+  document.getElementById('lc-isolation-select')?.addEventListener('change',async function(){
+    selectedLcIsolationId=Number(this.value||0);
+    selectedP3=null;
+    document.getElementById('alert-selected').classList.remove('show');
+    document.getElementById('alert-required').classList.remove('show');
+    ['btn-show-create-lc','btn-show-solution','btn-show-protocole'].forEach(id=>document.getElementById(id).disabled=true);
+    document.getElementById('lc-p3-readonly').value='';
+    document.getElementById('solution-p3-readonly').value='';
+    renderLcValidatedP3s();
+    lcLotsPage=1;
+    expandedLcLotId=null;
+    expandedLcPotsCache.clear();
+    await loadLots();
+  });
   document.getElementById('btn-show-create-lc').addEventListener('click',async()=>{if(!requireP3())return;hidePanels();await loadSolutions(selectedP3.isolement_id);document.getElementById('panel-create-lc').classList.add('show')
   
 });
