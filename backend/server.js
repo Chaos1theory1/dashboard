@@ -4748,6 +4748,7 @@ async function ensureLcPotWorkflowSchema() {
   `);
   await realPool.query(`CREATE UNIQUE INDEX IF NOT EXISTS ux_lc_reference_lot_day ON lc_reference_day_images(lc_lot_id, day_index)`);
 
+  await realPool.query(`ALTER TABLE lc_pot_journal ADD COLUMN IF NOT EXISTS journal_date DATE;`);
   lcPotWorkflowSchemaReady = true;
 }
 
@@ -5170,7 +5171,7 @@ app.get('/api/lc-workflow/lots/:id/pots-status-today', async (req, res) => {
 
     const result = await pool.query(`
       WITH lot AS (
-        SELECT id, code, GREATEST(0, LEAST(18, CURRENT_DATE - COALESCE(j0_date, created_at::date)))::int AS jour_actuel
+        SELECT id, code, GREATEST(0, CURRENT_DATE - COALESCE(j0_date, created_at::date))::int AS jour_actuel
         FROM lc_lots
         WHERE id = $1
       ), today_journal AS (
@@ -5283,7 +5284,7 @@ app.get('/api/lc-workflow/lots/:id/pots', async (req, res) => {
 
     const result = await pool.query(`
       WITH lot AS (
-        SELECT id, code, GREATEST(0, LEAST(18, CURRENT_DATE - COALESCE(j0_date, created_at::date)))::int AS jour_actuel
+        SELECT id, code, GREATEST(0, CURRENT_DATE - COALESCE(j0_date, created_at::date))::int AS jour_actuel
         FROM lc_lots
         WHERE id = $1
       ), today_journal AS (
@@ -5362,37 +5363,77 @@ app.post('/api/lc-workflow/lots/:id/journal', async (req, res) => {
   const client = await pool.connect();
   try {
     await ensureLcPotWorkflowSchema();
-    let lotId = Number(req.params.id);
+    const lotId = Number(req.params.id);
     const b = req.body || {};
     const potId = Number(b.lc_pot_id || b.pot_id);
-    const dayIndex = Number(b.day_index);
-    if (!lotId || !potId || !Number.isFinite(dayIndex)) return res.status(400).json({ error: 'lot, pot et day_index obligatoires' });
+    const requestedDay = Number(b.day_index);
+    if (!lotId || !potId || !Number.isFinite(requestedDay)) {
+      return res.status(400).json({ error: 'lot, pot et day_index obligatoires' });
+    }
+
     await client.query('BEGIN');
-    let pcheck = await client.query('SELECT id,pot_number,code FROM lc_pots WHERE id=$1 AND lc_lot_id=$2 AND deleted_at IS NULL', [potId, lotId]);
+
+    const pcheck = await client.query(`
+      SELECT p.id,p.pot_number,p.code,
+             COALESCE(l.j0_date,l.created_at::date) AS j0_date,
+             GREATEST(0, CURRENT_DATE - COALESCE(l.j0_date,l.created_at::date))::int AS current_day
+      FROM lc_pots p
+      JOIN lc_lots l ON l.id=p.lc_lot_id
+      WHERE p.id=$1 AND p.lc_lot_id=$2 AND p.deleted_at IS NULL
+      LIMIT 1
+    `, [potId, lotId]);
+
     if (!pcheck.rows.length) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Pot LC introuvable pour ce lot' });
     }
-    const existingJournal = await client.query('SELECT id FROM lc_pot_journal WHERE lc_pot_id=$1 AND day_index=$2 LIMIT 1', [potId,dayIndex]);
+
+    const existingRequested = await client.query(
+      'SELECT id FROM lc_pot_journal WHERE lc_pot_id=$1 AND day_index=$2 LIMIT 1',
+      [potId, requestedDay]
+    );
+
+    // Historical rows remain editable. A brand-new observation is always attached
+    // to the real current biological day calculated from the lot J0.
+    const dayIndex = existingRequested.rows.length
+      ? requestedDay
+      : Number(pcheck.rows[0].current_day || 0);
+
+    const journalDateQ = await client.query(
+      `SELECT (COALESCE(j0_date,created_at::date) + $2::int)::date AS journal_date
+       FROM lc_lots WHERE id=$1`,
+      [lotId, dayIndex]
+    );
+    const journalDate = journalDateQ.rows[0]?.journal_date || null;
+
+    const existingJournal = await client.query(
+      'SELECT id FROM lc_pot_journal WHERE lc_pot_id=$1 AND day_index=$2 LIMIT 1',
+      [potId, dayIndex]
+    );
+
     const photo = String(b.photo_url || '').trim();
     let refUrl = String(b.reference_image_url || '').trim();
     if (!refUrl) {
-      let ref = await client.query('SELECT file_url FROM lc_reference_day_images WHERE lc_lot_id=$1 AND day_index=$2', [lotId, dayIndex]);
+      const ref = await client.query(
+        'SELECT file_url FROM lc_reference_day_images WHERE lc_lot_id=$1 AND day_index=$2',
+        [lotId, dayIndex]
+      );
       refUrl = ref.rows[0]?.file_url || '';
     }
 
-    let labConclusion = String(b.lab_conclusion || 'SAIN').trim().toUpperCase();
-    let labContamination = String(b.lab_contamination || 'AUCUNE').trim().toUpperCase();
+    const labConclusion = String(b.lab_conclusion || 'SAIN').trim().toUpperCase();
+    const labContamination = String(b.lab_contamination || 'AUCUNE').trim().toUpperCase();
 
-    let up = await client.query(`
+    const up = await client.query(`
       INSERT INTO lc_pot_journal
-        (lc_lot_id, lc_pot_id, day_index, manipulation_type, magnetic_mix_minutes, temperature_c,
+        (lc_lot_id, lc_pot_id, day_index, journal_date, manipulation_type, magnetic_mix_minutes, temperature_c,
          photo_url, reference_image_url, note20, observations, lab_color, lab_density, lab_homogeneity,
          lab_odor, lab_contamination, lab_conclusion, check_mix_done, check_temp_ok, check_photo_done,
          check_reference_compared, operator_name, treated_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,now())
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,now())
       ON CONFLICT (lc_pot_id, day_index)
-      DO UPDATE SET manipulation_type=EXCLUDED.manipulation_type,
+      DO UPDATE SET journal_date=EXCLUDED.journal_date,
+                    manipulation_type=EXCLUDED.manipulation_type,
                     magnetic_mix_minutes=EXCLUDED.magnetic_mix_minutes,
                     temperature_c=EXCLUDED.temperature_c,
                     photo_url=EXCLUDED.photo_url,
@@ -5416,6 +5457,7 @@ app.post('/api/lc-workflow/lots/:id/journal', async (req, res) => {
       lotId,
       potId,
       dayIndex,
+      journalDate,
       String(b.manipulation_type || 'VERIFICATION'),
       Number(b.magnetic_mix_minutes || 0),
       b.temperature_c === '' || b.temperature_c == null ? null : Number(b.temperature_c),
@@ -5433,31 +5475,30 @@ app.post('/api/lc-workflow/lots/:id/journal', async (req, res) => {
       Boolean(b.check_temp_ok),
       Boolean(b.check_photo_done),
       Boolean(b.check_reference_compared),
-      String(b.operator_name || 'Admin')
+      String(b.operator_name || req.adminSession?.username || 'Admin')
     ]);
 
-    if (photo && (b.set_as_reference === true || b.set_as_reference === 'true')) {
+    if (photo && b.set_as_reference === true) {
       await client.query(`
-        INSERT INTO lc_reference_day_images(lc_lot_id, day_index, lc_pot_id, journal_id, file_url, note20, commentaire, updated_at)
-        VALUES ($1,$2,$3,$4,$5,10,$6,now())
-        ON CONFLICT (lc_lot_id, day_index)
-        DO UPDATE SET lc_pot_id=EXCLUDED.lc_pot_id, journal_id=EXCLUDED.journal_id, file_url=EXCLUDED.file_url, note20=10, commentaire=EXCLUDED.commentaire, updated_at=now()
-      `, [lotId, dayIndex, potId, up.rows[0].id, photo, `Référence LC J${dayIndex}`]);
-    }
-
-    if (labConclusion === 'CONTAMINE' || labContamination !== 'AUCUNE') {
-      await client.query(`UPDATE lc_pots SET status='CONTAMINE' WHERE id=$1`, [potId]);
-    } else if (labConclusion === 'SAIN' && labContamination === 'AUCUNE') {
-      await client.query(`UPDATE lc_pots SET status='ACTIF' WHERE id=$1 AND status='CONTAMINE'`, [potId]);
+        INSERT INTO lc_reference_day_images(lc_lot_id,lc_pot_id,journal_id,day_index,file_url,created_at)
+        VALUES($1,$2,$3,$4,$5,now())
+        ON CONFLICT (lc_lot_id,day_index)
+        DO UPDATE SET lc_pot_id=EXCLUDED.lc_pot_id,journal_id=EXCLUDED.journal_id,file_url=EXCLUDED.file_url,created_at=now()
+      `, [lotId,potId,up.rows[0].id,dayIndex,photo]);
     }
 
     await client.query('COMMIT');
+
     await recordProductionActivity(req, {
-      module: 'lc', actionType: existingJournal.rows.length ? 'modified' : 'added', itemId: potId,
-      itemLabel: pcheck.rows[0].code || `LC pot ${pcheck.rows[0].pot_number || potId}`, dayIndex,
-      details: { lot_id: lotId, journal_id: up.rows[0].id, has_photo: Boolean(photo) }
+      module:'lc',
+      actionType: existingJournal.rows.length ? 'modified' : 'added',
+      itemId: potId,
+      itemLabel: pcheck.rows[0].code || `LC pot ID ${potId}`,
+      dayIndex,
+      details:{lc_lot_id:lotId,journal_id:up.rows[0].id,journal_date:journalDate}
     });
-    res.status(201).json(up.rows[0]);
+
+    res.status(existingJournal.rows.length ? 200 : 201).json(up.rows[0]);
   } catch (e) {
     try { await client.query('ROLLBACK'); } catch (_) {}
     console.error('POST /api/lc-workflow/lots/:id/journal', e);
@@ -5726,12 +5767,29 @@ app.post('/api/lc-workflow/pots/:id/stock', async (req, res) => {
 app.post('/api/lc-workflow/lots/:id/upload-photo', lcUpload.single('photo'), async (req, res) => {
   try {
     await ensureLcPotWorkflowSchema();
-    let lotId = Number(req.params.id);
+    const lotId = Number(req.params.id);
     const potId = Number(req.body?.lc_pot_id || req.body?.pot_id);
-    let dayIndex = Number(req.body?.day_index);
-    if (!lotId || !potId || !Number.isFinite(dayIndex)) return res.status(400).json({ error: 'lot_id, pot_id et day_index obligatoires' });
-    let chk = await pool.query('SELECT id FROM lc_pots WHERE id=$1 AND lc_lot_id=$2 AND deleted_at IS NULL AND deleted_at IS NULL LIMIT 1', [potId, lotId]);
+    const requestedDay = Number(req.body?.day_index);
+    if (!lotId || !potId || !Number.isFinite(requestedDay)) {
+      return res.status(400).json({ error: 'lot_id, pot_id et day_index obligatoires' });
+    }
+
+    const chk = await pool.query(`
+      SELECT p.id,
+             GREATEST(0, CURRENT_DATE - COALESCE(l.j0_date,l.created_at::date))::int AS current_day
+      FROM lc_pots p
+      JOIN lc_lots l ON l.id=p.lc_lot_id
+      WHERE p.id=$1 AND p.lc_lot_id=$2 AND p.deleted_at IS NULL
+      LIMIT 1
+    `, [potId, lotId]);
     if (!chk.rows.length) return res.status(404).json({ error: 'Pot LC introuvable' });
+
+    const existing = await pool.query(
+      'SELECT id FROM lc_pot_journal WHERE lc_pot_id=$1 AND day_index=$2 LIMIT 1',
+      [potId, requestedDay]
+    );
+    const dayIndex = existing.rows.length ? requestedDay : Number(chk.rows[0].current_day || 0);
+
     if (!req.file) return res.status(400).json({ error: 'Photo manquante' });
     const fileUrl = await persistUploadedFile({
       file: req.file,
@@ -5996,6 +6054,7 @@ async function ensureGrainWorkflowSchema() {
     END $$;
   `);
 
+  await realPool.query(`ALTER TABLE myc_grain_journal ADD COLUMN IF NOT EXISTS journal_date DATE;`);
   grainWorkflowSchemaReady = true;
 }
 
@@ -6837,32 +6896,72 @@ app.post('/api/grain-units/:id/journal', async (req, res) => {
     await ensureGrainWorkflowSchema();
     const unitId = Number(req.params.id);
     const b = req.body || {};
-    const dayIndex = Number(b.day_index || 0);
+    const requestedDay = Number(b.day_index || 0);
     await client.query('BEGIN');
 
-    const unitQ = await client.query(`SELECT * FROM myc_grain_units WHERE id=$1 LIMIT 1`, [unitId]);
+    const unitQ = await client.query(`
+      SELECT u.*,
+             (u.inoculated_at AT TIME ZONE 'Africa/Tunis')::date AS inoculation_date,
+             GREATEST(
+               0,
+               (now() AT TIME ZONE 'Africa/Tunis')::date -
+               (u.inoculated_at AT TIME ZONE 'Africa/Tunis')::date
+             )::int AS current_day
+      FROM myc_grain_units u
+      WHERE u.id=$1
+      LIMIT 1
+    `, [unitId]);
+
     if (!unitQ.rows.length) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Pot/sac grain introuvable.' });
     }
+
     const unit = unitQ.rows[0];
-    const existingJournal = await client.query(`SELECT id FROM myc_grain_journal WHERE grain_unit_id=$1 AND day_index=$2 LIMIT 1`, [unitId,dayIndex]);
+    if (!unit.inoculated_at) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Le pot/sac doit être ensemencé avant de créer un journal.' });
+    }
+
+    const existingRequested = await client.query(
+      `SELECT id FROM myc_grain_journal WHERE grain_unit_id=$1 AND day_index=$2 LIMIT 1`,
+      [unitId, requestedDay]
+    );
+
+    const dayIndex = existingRequested.rows.length
+      ? requestedDay
+      : Number(unit.current_day || 0);
+
+    const logicalDate = new Date(String(unit.inoculation_date).slice(0,10) + 'T12:00:00');
+    logicalDate.setDate(logicalDate.getDate() + dayIndex);
+    const journalDate = `${logicalDate.getFullYear()}-${String(logicalDate.getMonth()+1).padStart(2,'0')}-${String(logicalDate.getDate()).padStart(2,'0')}`;
+
+    const existingJournal = await client.query(
+      `SELECT id FROM myc_grain_journal WHERE grain_unit_id=$1 AND day_index=$2 LIMIT 1`,
+      [unitId, dayIndex]
+    );
+
     let refUrl = String(b.reference_image_url || '').trim();
     if (!refUrl) {
-      const rr = await client.query(`SELECT file_url FROM myc_grain_reference_images WHERE batch_id=$1 AND day_index=$2`, [unit.batch_id, dayIndex]);
+      const rr = await client.query(
+        `SELECT file_url FROM myc_grain_reference_images WHERE batch_id=$1 AND day_index=$2`,
+        [unit.batch_id, dayIndex]
+      );
       refUrl = rr.rows[0]?.file_url || '';
     }
 
     const conclusion = String(b.conclusion || 'SAIN').trim().toUpperCase();
     const contamination = String(b.contamination_level || 'AUCUNE').trim().toUpperCase();
+
     const saved = await client.query(`
       INSERT INTO myc_grain_journal
-        (grain_unit_id, batch_id, day_index, manipulation_type, temperature_c, photo_url, reference_image_url,
+        (grain_unit_id, batch_id, day_index, journal_date, manipulation_type, temperature_c, photo_url, reference_image_url,
          score20, propagation_pct, observations, check_visual_control, check_no_contamination, check_mycelium_visible,
          check_growth_progress, check_temp_ok, check_reference_compared, contamination_level, conclusion, operator_name, treated_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,now())
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,now())
       ON CONFLICT (grain_unit_id, day_index)
-      DO UPDATE SET manipulation_type=EXCLUDED.manipulation_type,
+      DO UPDATE SET journal_date=EXCLUDED.journal_date,
+                    manipulation_type=EXCLUDED.manipulation_type,
                     temperature_c=EXCLUDED.temperature_c,
                     photo_url=EXCLUDED.photo_url,
                     reference_image_url=EXCLUDED.reference_image_url,
@@ -6884,6 +6983,7 @@ app.post('/api/grain-units/:id/journal', async (req, res) => {
       unitId,
       unit.batch_id,
       dayIndex,
+      journalDate,
       String(b.manipulation_type || 'CONTROLE_VISUEL'),
       b.temperature_c === '' || b.temperature_c == null ? null : Number(b.temperature_c),
       String(b.photo_url || '').trim(),
@@ -6899,38 +6999,30 @@ app.post('/api/grain-units/:id/journal', async (req, res) => {
       Boolean(b.check_reference_compared),
       contamination,
       conclusion,
-      String(b.operator_name || 'Admin')
+      String(b.operator_name || req.adminSession?.username || 'Admin')
     ]);
 
-    if (String(b.photo_url || '').trim() && (b.set_as_reference === true || b.set_as_reference === 'true')) {
+    if (String(b.photo_url || '').trim() && b.set_as_reference === true) {
       await client.query(`
-        INSERT INTO myc_grain_reference_images(batch_id, day_index, grain_unit_id, journal_id, file_url, score20, commentaire, updated_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,now())
-        ON CONFLICT (batch_id, day_index)
-        DO UPDATE SET grain_unit_id=EXCLUDED.grain_unit_id,
-                      journal_id=EXCLUDED.journal_id,
-                      file_url=EXCLUDED.file_url,
-                      score20=EXCLUDED.score20,
-                      commentaire=EXCLUDED.commentaire,
-                      updated_at=now()
-      `, [unit.batch_id, dayIndex, unitId, saved.rows[0].id, String(b.photo_url).trim(), Number(b.score20 || 10), `Reference grain J${dayIndex}`]);
-    }
-
-    if (conclusion === 'CONTAMINE' || contamination !== 'AUCUNE') {
-      await client.query(`UPDATE myc_grain_units SET statut='CONTAMINE', updated_at=now() WHERE id=$1`, [unitId]);
-    } else if (Number(b.propagation_pct || 0) >= 95) {
-      await client.query(`UPDATE myc_grain_units SET statut='PRET', updated_at=now() WHERE id=$1`, [unitId]);
-    } else if (String(unit.statut).toUpperCase() === 'ENSEMENCE') {
-      await client.query(`UPDATE myc_grain_units SET statut='EN_INCUBATION', updated_at=now() WHERE id=$1`, [unitId]);
+        INSERT INTO myc_grain_reference_images(batch_id,grain_unit_id,journal_id,day_index,file_url,created_at)
+        VALUES($1,$2,$3,$4,$5,now())
+        ON CONFLICT (batch_id,day_index)
+        DO UPDATE SET grain_unit_id=EXCLUDED.grain_unit_id,journal_id=EXCLUDED.journal_id,file_url=EXCLUDED.file_url,created_at=now()
+      `, [unit.batch_id,unitId,saved.rows[0].id,dayIndex,String(b.photo_url || '').trim()]);
     }
 
     await client.query('COMMIT');
+
     await recordProductionActivity(req, {
-      module: 'grain', actionType: existingJournal.rows.length ? 'modified' : 'added', itemId: unitId,
-      itemLabel: unit.code || `Grain unité ID ${unitId}`, dayIndex,
-      details: { batch_id: unit.batch_id, journal_id: saved.rows[0].id, has_photo: Boolean(String(b.photo_url || '').trim()) }
+      module:'grain',
+      actionType: existingJournal.rows.length ? 'modified' : 'added',
+      itemId:unitId,
+      itemLabel:unit.code || `Grain unité ID ${unitId}`,
+      dayIndex,
+      details:{batch_id:unit.batch_id,journal_id:saved.rows[0].id,journal_date:journalDate}
     });
-    res.status(201).json(saved.rows[0]);
+
+    res.status(existingJournal.rows.length ? 200 : 201).json(saved.rows[0]);
   } catch (e) {
     try { await client.query('ROLLBACK'); } catch (_) {}
     console.error('POST /api/grain-units/:id/journal', e);
@@ -7785,7 +7877,6 @@ app.post("/api/petris/:id/journal", async (req, res) => {
     const petriId = Number(req.params.id);
     const {
       journal_date,
-      day_index,
       choices,
       stop,
       image_url,
@@ -7796,9 +7887,25 @@ app.post("/api/petris/:id/journal", async (req, res) => {
     } = req.body || {};
 
     if (!petriId) return res.status(400).json({ error: "id petri invalide" });
-    if (!journal_date) return res.status(400).json({ error: "journal_date obligatoire" });
-    if (day_index === undefined || day_index === null)
-      return res.status(400).json({ error: "day_index obligatoire" });
+    const journalDate = String(journal_date || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(journalDate)) {
+      return res.status(400).json({ error: "journal_date obligatoire (YYYY-MM-DD)" });
+    }
+
+    const petriQ = await pool.query(
+      `SELECT id, isolement_id, j0 FROM iso_petris WHERE id=$1 LIMIT 1`,
+      [petriId]
+    );
+    if (!petriQ.rows.length) return res.status(404).json({ error: "Petri introuvable" });
+
+    const j0 = parseYMD(petriQ.rows[0].j0);
+    const targetDate = parseYMD(journalDate);
+    if (!j0 || !targetDate) return res.status(400).json({ error: "J0 ou journal_date invalide" });
+
+    const calculatedDay = diffDays(j0, targetDate);
+    if (!Number.isFinite(calculatedDay) || calculatedDay < 0) {
+      return res.status(400).json({ error: "La date du journal ne peut pas être antérieure au J0 de la boîte." });
+    }
 
     const r = await pool.query(
       `INSERT INTO iso_petri_journal
@@ -7818,15 +7925,15 @@ app.post("/api/petris/:id/journal", async (req, res) => {
        RETURNING *`,
       [
         petriId,
-        String(journal_date).slice(0, 10),
-        Number(day_index),
+        journalDate,
+        calculatedDay,
         choices || {},
         Boolean(stop),
         String(image_url || ""),
         Number(visual_note20 || 0),
         Number(total_score || 0),
         String(obs || ""),
-        isolement_id ? Number(isolement_id) : null,
+        isolement_id ? Number(isolement_id) : Number(petriQ.rows[0].isolement_id || 0) || null,
       ]
     );
     res.json(r.rows[0]);
@@ -8615,7 +8722,7 @@ app.get("/api/tasks/today", async (req, res) => {
   try {
     const r = await pool.query(`
       SELECT l.id AS lot_id, l.code AS lot_code, p.id AS pot_id, p.pot_number, p.status,
-             GREATEST(0, LEAST(18, CURRENT_DATE - COALESCE(l.j0_date, l.created_at::date)))::int AS day_index,
+             GREATEST(0, CURRENT_DATE - COALESCE(l.j0_date, l.created_at::date))::int AS day_index,
              (SELECT MAX(j.day_index) FROM lc_pot_journal j WHERE j.lc_pot_id=p.id) AS last_day_index
       FROM lc_lots l
       JOIN lc_pots p ON p.lc_lot_id=l.id
@@ -8625,7 +8732,7 @@ app.get("/api/tasks/today", async (req, res) => {
         AND NOT EXISTS (
           SELECT 1 FROM lc_pot_journal j
           WHERE j.lc_pot_id=p.id
-            AND j.day_index=GREATEST(0, LEAST(18, CURRENT_DATE - COALESCE(l.j0_date, l.created_at::date)))::int
+            AND j.day_index=GREATEST(0, CURRENT_DATE - COALESCE(l.j0_date, l.created_at::date))::int
         )
       ORDER BY COALESCE(l.j0_date, l.created_at::date) ASC, l.id ASC, p.pot_number ASC
       LIMIT 300

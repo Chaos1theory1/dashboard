@@ -1222,6 +1222,11 @@ function labFromQuestions(day){
 async function saveDay(day){
   try{
     if(!selectedPot)throw new Error('Sélectionnez un pot.');
+    const currentDay=Number(lot?.jour_actuel ?? 0);
+    const existingForDay=(journal||[]).find(j=>Number(j.lc_pot_id)===Number(selectedPot.id)&&Number(j.day_index)===Number(day));
+    if(!existingForDay && Number(day)!==currentDay){
+      throw new Error(`Seul le jour actuel du lot (J${currentDay}) peut recevoir une nouvelle observation. Un ancien jour reste modifiable seulement s'il existe déjà.`);
+    }
     let photoUrl=await uploadPhoto(day);
     const note=Number(document.getElementById(`rating-${day}`)?.value||10);
     let lab=labFromQuestions(day);

@@ -1391,6 +1391,12 @@ async function ensureAvifModule() {
     // ==================================================
     async function saveDay(day) {
       try {
+        const currentDay = Math.max(0, Number(currentBox?.jour_actuel || 0));
+        const existingForDay = observations.find(o => Number(o.jour_cycle) === Number(day) && o.traite);
+        if (!existingForDay && Number(day) !== currentDay) {
+          alert(`⚠️ Seul le jour actuel (J${currentDay}) peut recevoir une nouvelle observation. Les anciens jours restent modifiables uniquement s'ils étaient déjà enregistrés.`);
+          return;
+        }
         // Photo obligatoire seulement si aucune photo n'existe déjà pour ce jour.
         const photoInput = document.getElementById(`photo-${day}`);
         const existingObs = observations.find(o => Number(o.jour_cycle) === Number(day));
