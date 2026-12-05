@@ -5875,6 +5875,7 @@ async function ensureGrainWorkflowSchema() {
       wheat_kg NUMERIC DEFAULT 0,
       water_l NUMERIC DEFAULT 0,
       additional_components JSONB DEFAULT '[]'::jsonb,
+      intended_customer TEXT,
       statut TEXT DEFAULT 'PREPARE',
       inoculation_source_type TEXT,
       source_grain_unit_id BIGINT,
@@ -5962,6 +5963,7 @@ async function ensureGrainWorkflowSchema() {
 
   await realPool.query(`ALTER TABLE myc_grain_batches ADD COLUMN IF NOT EXISTS additional_components JSONB DEFAULT '[]'::jsonb`);
   await realPool.query(`ALTER TABLE myc_grain_units ADD COLUMN IF NOT EXISTS additional_components JSONB DEFAULT '[]'::jsonb`);
+  await realPool.query(`ALTER TABLE myc_grain_units ADD COLUMN IF NOT EXISTS intended_customer TEXT`);
   await realPool.query(`ALTER TABLE myc_grain_batches ADD COLUMN IF NOT EXISTS source_petri_id BIGINT`);
   await realPool.query(`ALTER TABLE myc_grain_batches ADD COLUMN IF NOT EXISTS p3_code TEXT`);
   await realPool.query(`ALTER TABLE myc_grain_units ADD COLUMN IF NOT EXISTS source_petri_id BIGINT`);
@@ -6267,6 +6269,7 @@ app.post('/api/grain-batches', async (req, res) => {
     }
     const nbUnits = Math.max(1, Math.min(500, Number(b.nb_units || 1)));
     const datePreparation = String(b.date_preparation || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const intendedCustomer = String(b.intended_customer || '').trim().slice(0, 200);
 
     if (!capacityFinalKg || !wheatKg || waterL < 0 || !nbUnits) {
       return res.status(400).json({ error: 'capacite finale, ble kg, eau L et nombre unites sont obligatoires.' });
@@ -6303,9 +6306,9 @@ app.post('/api/grain-batches', async (req, res) => {
     for (let i = 1; i <= nbUnits; i++) {
       await client.query(`
         INSERT INTO myc_grain_units
-          (batch_id, code, unit_number, container_type, capacity_final_kg, wheat_kg, water_l, additional_components, statut, source_petri_id, p3_code)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,'PREPARE',NULL,NULL)
-      `, [batch.id, grainUnitCode(batch.code, containerType, i), i, containerType, capacityFinalKg, wheatKg, waterL, JSON.stringify(additionalComponents)]);
+          (batch_id, code, unit_number, container_type, capacity_final_kg, wheat_kg, water_l, additional_components, intended_customer, statut, source_petri_id, p3_code)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,'PREPARE',NULL,NULL)
+      `, [batch.id, grainUnitCode(batch.code, containerType, i), i, containerType, capacityFinalKg, wheatKg, waterL, JSON.stringify(additionalComponents), intendedCustomer || null]);
     }
 
     await client.query('COMMIT');

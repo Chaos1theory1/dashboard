@@ -329,6 +329,7 @@
               <div><label class="admin-label" for="water-l">Composition : eau (L)</label><input class="admin-input" id="water-l" type="number" step="0.01" min="0" placeholder="Ex: 0.35"></div>
               <div><label class="admin-label" for="nb-units">Nombre de pots/sacs à créer</label><input class="admin-input" id="nb-units" type="number" min="1" value="1"></div>
               <div><label class="admin-label" for="date-preparation">Date préparation/stérilisation</label><input class="admin-input" id="date-preparation" type="date"></div>
+              <div><label class="admin-label" for="intended-customer">Client prévu</label><input class="admin-input" id="intended-customer" type="text" maxlength="200" placeholder="Ex : Restaurant XYZ, Client Ahmed..."></div>
             </div>
             <div class="section-title-small">Autres compositions du sac</div>
             <div id="extra-compositions" class="extra-compositions"></div>
@@ -1299,6 +1300,7 @@ Le pot/sac sera retiré de la liste active, mais restera conservé dans la base 
       if($('nb-units'))$('nb-units').value='1';
       if($('date-preparation'))$('date-preparation').value=today();
       if($('create-notes'))$('create-notes').value='';
+      if($('intended-customer'))$('intended-customer').value='';
       if($('extra-compositions'))$('extra-compositions').innerHTML='';
       syncContainerChoice('SAC');
       updateCreatePreview();
@@ -1323,7 +1325,7 @@ Le pot/sac sera retiré de la liste active, mais restera conservé dans la base 
 
     async function createBatch(){
       const iso=selectedIsolation(); if(!iso)return alert('Sélectionne une isolation.');
-      const payload={parent_iso_id:iso,type_grain:'ble',container_type:$('container-pot')?.checked?'POT':'SAC',capacity_final_kg:Number($('capacity-final').value||0),wheat_kg:Number($('wheat-kg').value||0),water_l:Number($('water-l').value||0),additional_components:readExtraCompositions(),nb_units:Number($('nb-units').value||1),date_preparation:$('date-preparation').value||today(),notes:$('create-notes').value||''};
+      const payload={parent_iso_id:iso,type_grain:'ble',container_type:$('container-pot')?.checked?'POT':'SAC',capacity_final_kg:Number($('capacity-final').value||0),wheat_kg:Number($('wheat-kg').value||0),water_l:Number($('water-l').value||0),additional_components:readExtraCompositions(),nb_units:Number($('nb-units').value||1),date_preparation:$('date-preparation').value||today(),intended_customer:String($('intended-customer')?.value||'').trim(),notes:$('create-notes').value||''};
       if(!payload.capacity_final_kg||!payload.wheat_kg||payload.water_l<0||!payload.nb_units)return alert('Complète la capacité, la composition blé/eau et le nombre de pots/sacs.');
       const incomplete=Array.from(document.querySelectorAll('.extra-composition-row')).some(row=>{const n=String(row.querySelector('.extra-component-name')?.value||'').trim();const q=Number(row.querySelector('.extra-component-qty')?.value||0);return (n&&!q)||(!n&&q)});
       if(incomplete)return alert('Complète le nom et la quantité de chaque composition ajoutée, ou retire la ligne incomplète.');
