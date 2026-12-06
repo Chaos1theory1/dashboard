@@ -1218,150 +1218,57 @@ async function ensureProductionPlanningSchema() {
   productionPlanningSchemaReady = true;
 }
 
-function productionMonthBounds(rawMonth) {
-  const month = String(rawMonth || '').trim();
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
-    const e = new Error('Mois invalide (format YYYY-MM).');
-    e.status = 400;
-    throw e;
+function productionPeriodBounds(query = {}) {
+  const scope = String(query.scope || 'month').trim().toLowerCase();
+  if (scope === 'year') {
+    const year = String(query.year || '').trim();
+    if (!/^\d{4}$/.test(year)) { const e=new Error('Année invalide (format YYYY).');e.status=400;throw e; }
+    return { scope:'year', label:year, start:`${year}-01-01`, end:`${Number(year)+1}-01-01` };
   }
-  return { month, start: `${month}-01` };
+  const month = String(query.month || '').trim();
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) { const e=new Error('Mois invalide (format YYYY-MM).');e.status=400;throw e; }
+  const [y,m]=month.split('-').map(Number); const next=m===12?`${y+1}-01-01`:`${y}-${String(m+1).padStart(2,'0')}-01`;
+  return { scope:'month', label:month, start:`${month}-01`, end:next };
 }
+function productionMonthBounds(rawMonth) { const p=productionPeriodBounds({scope:'month',month:rawMonth}); return {month:p.label,start:p.start}; }
 
 app.get('/api/production/overview', async (req, res) => {
   try {
     await ensureSpeciesVarietySchema();
     await ensureProductionPlanningSchema();
-    const { month, start } = productionMonthBounds(req.query.month || new Date().toISOString().slice(0,7));
+    const period=productionPeriodBounds({scope:req.query.scope||'month',month:req.query.month||new Date().toISOString().slice(0,7),year:req.query.year||String(new Date().getFullYear())});
+    const {scope,start,end}=period;
+    const targetWhere=scope==='year' ? `t.month_key >= $1::date AND t.month_key < $2::date` : `t.month_key=$1::date`;
+    const targetParams=scope==='year'?[start,end]:[start];
+    const targetSelect=scope==='year'?`MIN(t.id) AS id,MIN(t.month_key) AS month_key,t.production_type,t.espece_id,t.variety_id,SUM(t.target_units)::int AS target_units,SUM(t.target_kg)::numeric AS target_kg,NULL::text AS note,NULL::text AS created_by_name,MAX(t.updated_at) AS updated_at,e.nom_scientifique AS espece,v.nom AS variety`:`t.id,t.month_key,t.production_type,t.espece_id,t.variety_id,t.target_units,t.target_kg,t.note,t.created_by_name,t.updated_at,e.nom_scientifique AS espece,v.nom AS variety`;
+    const targetGroup=scope==='year'?`GROUP BY t.production_type,t.espece_id,t.variety_id,e.nom_scientifique,v.nom`:``;
 
     const [targets, petri, lc, grain, customers, catalog] = await Promise.all([
-      realPool.query(`
-        SELECT t.id,t.month_key,t.production_type,t.espece_id,t.variety_id,t.target_units,
-               t.target_kg,t.note,t.created_by_name,t.updated_at,
-               e.nom_scientifique AS espece,v.nom AS variety
-        FROM production_monthly_targets t
-        JOIN especes e ON e.id_espece=t.espece_id
-        JOIN espece_varietes v ON v.id=t.variety_id
-        WHERE t.month_key=$1::date
-        ORDER BY CASE t.production_type WHEN 'PETRI' THEN 1 WHEN 'LC' THEN 2 ELSE 3 END,
-                 lower(e.nom_scientifique),lower(v.nom)
-      `,[start]),
-      realPool.query(`
-        SELECT 'PETRI'::text AS production_type,
-               i.espece_id,i.variety_id,
-               COALESCE(e.nom_scientifique,NULLIF(trim(i.cycle_type::text),''),'Espèce non renseignée') AS espece,
-               COALESCE(v.nom,
-                 CASE WHEN position(' - ' in COALESCE(i.champignon,''))>0 THEN split_part(i.champignon,' - ',2)
-                      ELSE NULLIF(trim(i.champignon),'') END,
-                 'Variété non renseignée') AS variety,
-               count(*)::int AS actual_units,0::numeric AS actual_kg
-        FROM iso_petris p
-        JOIN isolements i ON i.id=p.isolement_id
-        LEFT JOIN especes e ON e.id_espece=i.espece_id
-        LEFT JOIN espece_varietes v ON v.id=i.variety_id
-        WHERE p.deleted_at IS NULL
-          AND (p.created_at AT TIME ZONE 'Europe/Berlin')::date >= $1::date
-          AND (p.created_at AT TIME ZONE 'Europe/Berlin')::date < ($1::date + interval '1 month')::date
-        GROUP BY i.espece_id,i.variety_id,e.nom_scientifique,v.nom,i.cycle_type,i.champignon
-      `,[start]),
-      realPool.query(`
-        SELECT 'LC'::text AS production_type,
-               i.espece_id,i.variety_id,
-               COALESCE(e.nom_scientifique,NULLIF(trim(i.cycle_type::text),''),'Espèce non renseignée') AS espece,
-               COALESCE(v.nom,
-                 CASE WHEN position(' - ' in COALESCE(i.champignon,''))>0 THEN split_part(i.champignon,' - ',2)
-                      ELSE NULLIF(trim(i.champignon),'') END,
-                 'Variété non renseignée') AS variety,
-               count(p.id)::int AS actual_units,0::numeric AS actual_kg
-        FROM lc_pots p
-        JOIN lc_lots l ON l.id=p.lc_lot_id
-        JOIN isolements i ON i.id=COALESCE(l.parent_iso_id,l.isolation_id)
-        LEFT JOIN especes e ON e.id_espece=i.espece_id
-        LEFT JOIN espece_varietes v ON v.id=i.variety_id
-        WHERE p.deleted_at IS NULL
-          AND p.created_at::date >= $1::date
-          AND p.created_at::date < ($1::date + interval '1 month')::date
-        GROUP BY i.espece_id,i.variety_id,e.nom_scientifique,v.nom,i.cycle_type,i.champignon
-      `,[start]),
-      realPool.query(`
-        SELECT 'GRAIN'::text AS production_type,
-               i.espece_id,i.variety_id,
-               COALESCE(e.nom_scientifique,NULLIF(trim(i.cycle_type::text),''),'Espèce non renseignée') AS espece,
-               COALESCE(v.nom,
-                 CASE WHEN position(' - ' in COALESCE(i.champignon,''))>0 THEN split_part(i.champignon,' - ',2)
-                      ELSE NULLIF(trim(i.champignon),'') END,
-                 'Variété non renseignée') AS variety,
-               count(u.id)::int AS actual_units,
-               COALESCE(sum(u.capacity_final_kg),0)::numeric AS actual_kg
-        FROM myc_grain_units u
-        JOIN myc_grain_batches b ON b.id=u.batch_id
-        JOIN isolements i ON i.id=b.parent_iso_id
-        LEFT JOIN especes e ON e.id_espece=i.espece_id
-        LEFT JOIN espece_varietes v ON v.id=i.variety_id
-        WHERE u.inoculated_at IS NOT NULL
-          AND (u.inoculated_at AT TIME ZONE 'Europe/Berlin')::date >= $1::date
-          AND (u.inoculated_at AT TIME ZONE 'Europe/Berlin')::date < ($1::date + interval '1 month')::date
-          AND UPPER(COALESCE(u.statut,'')) <> 'SUPPRIME'
-        GROUP BY i.espece_id,i.variety_id,e.nom_scientifique,v.nom,i.cycle_type,i.champignon
-      `,[start]),
-      realPool.query(`
-        SELECT trim(u.intended_customer) AS customer,
-               COALESCE(e.nom_scientifique,NULLIF(trim(i.cycle_type::text),''),'Espèce non renseignée') AS espece,
-               COALESCE(v.nom,
-                 CASE WHEN position(' - ' in COALESCE(i.champignon,''))>0 THEN split_part(i.champignon,' - ',2)
-                      ELSE NULLIF(trim(i.champignon),'') END,
-                 'Variété non renseignée') AS variety,
-               u.container_type,
-               u.capacity_final_kg,
-               count(*)::int AS bag_count,
-               COALESCE(sum(u.capacity_final_kg),0)::numeric AS total_kg,
-               count(*) FILTER (WHERE u.inoculated_at IS NOT NULL)::int AS inoculated_count,
-               count(*) FILTER (WHERE u.inoculated_at IS NULL)::int AS prepared_count
-        FROM myc_grain_units u
-        JOIN myc_grain_batches b ON b.id=u.batch_id
-        JOIN isolements i ON i.id=b.parent_iso_id
-        LEFT JOIN especes e ON e.id_espece=i.espece_id
-        LEFT JOIN espece_varietes v ON v.id=i.variety_id
-        WHERE NULLIF(trim(u.intended_customer),'') IS NOT NULL
-          AND COALESCE(
-                (u.inoculated_at AT TIME ZONE 'Europe/Berlin')::date,
-                (u.created_at AT TIME ZONE 'Europe/Berlin')::date
-              ) >= $1::date
-          AND COALESCE(
-                (u.inoculated_at AT TIME ZONE 'Europe/Berlin')::date,
-                (u.created_at AT TIME ZONE 'Europe/Berlin')::date
-              ) < ($1::date + interval '1 month')::date
-          AND UPPER(COALESCE(u.statut,'')) <> 'SUPPRIME'
-        GROUP BY trim(u.intended_customer),e.nom_scientifique,v.nom,i.cycle_type,i.champignon,
-                 u.container_type,u.capacity_final_kg
-        ORDER BY lower(trim(u.intended_customer)),lower(COALESCE(e.nom_scientifique,'')),
-                 lower(COALESCE(v.nom,'')),u.capacity_final_kg
-      `,[start]),
-      realPool.query(`
-        SELECT e.id_espece,e.nom_scientifique,e.nom_commun,
-               COALESCE(json_agg(json_build_object('id',v.id,'nom',v.nom) ORDER BY lower(v.nom))
-                 FILTER (WHERE v.id IS NOT NULL),'[]'::json) AS varieties
-        FROM especes e
-        LEFT JOIN espece_varietes v ON v.espece_id=e.id_espece AND v.active=TRUE
-        GROUP BY e.id_espece,e.nom_scientifique,e.nom_commun
-        ORDER BY lower(e.nom_scientifique)
-      `)
+      realPool.query(`SELECT ${targetSelect} FROM production_monthly_targets t JOIN especes e ON e.id_espece=t.espece_id JOIN espece_varietes v ON v.id=t.variety_id WHERE ${targetWhere} ${targetGroup} ORDER BY CASE t.production_type WHEN 'PETRI' THEN 1 WHEN 'LC' THEN 2 ELSE 3 END,lower(e.nom_scientifique),lower(v.nom)`,targetParams),
+      realPool.query(`SELECT 'PETRI'::text AS production_type,i.espece_id,i.variety_id,COALESCE(e.nom_scientifique,NULLIF(trim(i.cycle_type::text),''),'Espèce non renseignée') AS espece,COALESCE(v.nom,CASE WHEN position(' - ' in COALESCE(i.champignon,''))>0 THEN split_part(i.champignon,' - ',2) ELSE NULLIF(trim(i.champignon),'') END,'Variété non renseignée') AS variety,count(*)::int AS actual_units,0::numeric AS actual_kg FROM iso_petris p JOIN isolements i ON i.id=p.isolement_id LEFT JOIN especes e ON e.id_espece=i.espece_id LEFT JOIN espece_varietes v ON v.id=i.variety_id WHERE p.deleted_at IS NULL AND (p.created_at AT TIME ZONE 'Europe/Berlin')::date >= $1::date AND (p.created_at AT TIME ZONE 'Europe/Berlin')::date < $2::date GROUP BY i.espece_id,i.variety_id,e.nom_scientifique,v.nom,i.cycle_type,i.champignon`,[start,end]),
+      realPool.query(`SELECT 'LC'::text AS production_type,i.espece_id,i.variety_id,COALESCE(e.nom_scientifique,NULLIF(trim(i.cycle_type::text),''),'Espèce non renseignée') AS espece,COALESCE(v.nom,CASE WHEN position(' - ' in COALESCE(i.champignon,''))>0 THEN split_part(i.champignon,' - ',2) ELSE NULLIF(trim(i.champignon),'') END,'Variété non renseignée') AS variety,count(p.id)::int AS actual_units,0::numeric AS actual_kg FROM lc_pots p JOIN lc_lots l ON l.id=p.lc_lot_id JOIN isolements i ON i.id=COALESCE(l.parent_iso_id,l.isolation_id) LEFT JOIN especes e ON e.id_espece=i.espece_id LEFT JOIN espece_varietes v ON v.id=i.variety_id WHERE p.deleted_at IS NULL AND p.created_at::date >= $1::date AND p.created_at::date < $2::date GROUP BY i.espece_id,i.variety_id,e.nom_scientifique,v.nom,i.cycle_type,i.champignon`,[start,end]),
+      realPool.query(`SELECT 'GRAIN'::text AS production_type,i.espece_id,i.variety_id,COALESCE(e.nom_scientifique,NULLIF(trim(i.cycle_type::text),''),'Espèce non renseignée') AS espece,COALESCE(v.nom,CASE WHEN position(' - ' in COALESCE(i.champignon,''))>0 THEN split_part(i.champignon,' - ',2) ELSE NULLIF(trim(i.champignon),'') END,'Variété non renseignée') AS variety,count(u.id)::int AS actual_units,COALESCE(sum(u.capacity_final_kg),0)::numeric AS actual_kg FROM myc_grain_units u JOIN myc_grain_batches b ON b.id=u.batch_id JOIN isolements i ON i.id=b.parent_iso_id LEFT JOIN especes e ON e.id_espece=i.espece_id LEFT JOIN espece_varietes v ON v.id=i.variety_id WHERE u.inoculated_at IS NOT NULL AND (u.inoculated_at AT TIME ZONE 'Europe/Berlin')::date >= $1::date AND (u.inoculated_at AT TIME ZONE 'Europe/Berlin')::date < $2::date AND UPPER(COALESCE(u.statut,'')) <> 'SUPPRIME' GROUP BY i.espece_id,i.variety_id,e.nom_scientifique,v.nom,i.cycle_type,i.champignon`,[start,end]),
+      realPool.query(`SELECT trim(u.intended_customer) AS customer,COALESCE(e.nom_scientifique,NULLIF(trim(i.cycle_type::text),''),'Espèce non renseignée') AS espece,COALESCE(v.nom,CASE WHEN position(' - ' in COALESCE(i.champignon,''))>0 THEN split_part(i.champignon,' - ',2) ELSE NULLIF(trim(i.champignon),'') END,'Variété non renseignée') AS variety,u.container_type,u.capacity_final_kg,count(*)::int AS bag_count,COALESCE(sum(u.capacity_final_kg),0)::numeric AS total_kg,count(*) FILTER (WHERE u.inoculated_at IS NOT NULL)::int AS inoculated_count,count(*) FILTER (WHERE u.inoculated_at IS NULL)::int AS prepared_count FROM myc_grain_units u JOIN myc_grain_batches b ON b.id=u.batch_id JOIN isolements i ON i.id=b.parent_iso_id LEFT JOIN especes e ON e.id_espece=i.espece_id LEFT JOIN espece_varietes v ON v.id=i.variety_id WHERE NULLIF(trim(u.intended_customer),'') IS NOT NULL AND COALESCE((u.inoculated_at AT TIME ZONE 'Europe/Berlin')::date,(u.created_at AT TIME ZONE 'Europe/Berlin')::date) >= $1::date AND COALESCE((u.inoculated_at AT TIME ZONE 'Europe/Berlin')::date,(u.created_at AT TIME ZONE 'Europe/Berlin')::date) < $2::date AND UPPER(COALESCE(u.statut,'')) <> 'SUPPRIME' GROUP BY trim(u.intended_customer),e.nom_scientifique,v.nom,i.cycle_type,i.champignon,u.container_type,u.capacity_final_kg ORDER BY lower(trim(u.intended_customer)),lower(COALESCE(e.nom_scientifique,'')),lower(COALESCE(v.nom,'')),u.capacity_final_kg`,[start,end]),
+      realPool.query(`SELECT e.id_espece,e.nom_scientifique,e.nom_commun,COALESCE(json_agg(json_build_object('id',v.id,'nom',v.nom) ORDER BY lower(v.nom)) FILTER (WHERE v.id IS NOT NULL),'[]'::json) AS varieties FROM especes e LEFT JOIN espece_varietes v ON v.espece_id=e.id_espece AND v.active=TRUE GROUP BY e.id_espece,e.nom_scientifique,e.nom_commun ORDER BY lower(e.nom_scientifique)`)
     ]);
-
-    const actual=[...petri.rows,...lc.rows,...grain.rows];
-    return res.json({
-      month,
-      can_edit_targets:req.adminSession?.role==='admin',
-      targets:targets.rows,
-      actual,
-      customers:customers.rows,
-      catalog:catalog.rows
-    });
-  } catch (e) {
-    console.error('GET /api/production/overview',e);
-    res.status(e.status||500).json({error:e.message});
-  }
+    res.json({scope,period:period.label,can_edit_targets:req.adminSession?.role==='admin',targets:targets.rows,actual:[...petri.rows,...lc.rows,...grain.rows],customers:customers.rows,catalog:catalog.rows});
+  } catch (e) { console.error('GET /api/production/overview',e);res.status(e.status||500).json({error:e.message}); }
 });
+
+async function productionExportData(query){
+  const period=productionPeriodBounds({scope:query.scope||'month',month:query.month||new Date().toISOString().slice(0,7),year:query.year||String(new Date().getFullYear())});
+  const fakeReq={query:{scope:period.scope,month:period.scope==='month'?period.label:'',year:period.scope==='year'?period.label:''}};
+  // Reuse the same SQL shape directly to avoid HTTP recursion.
+  const [petri,lc,grain,customers]=await Promise.all([
+    realPool.query(`SELECT 'PETRI'::text AS production_type,COALESCE(e.nom_scientifique,NULLIF(trim(i.cycle_type::text),''),'Espèce non renseignée') AS espece,COALESCE(v.nom,CASE WHEN position(' - ' in COALESCE(i.champignon,''))>0 THEN split_part(i.champignon,' - ',2) ELSE NULLIF(trim(i.champignon),'') END,'Variété non renseignée') AS variety,count(*)::int AS actual_units,0::numeric AS actual_kg FROM iso_petris p JOIN isolements i ON i.id=p.isolement_id LEFT JOIN especes e ON e.id_espece=i.espece_id LEFT JOIN espece_varietes v ON v.id=i.variety_id WHERE p.deleted_at IS NULL AND (p.created_at AT TIME ZONE 'Europe/Berlin')::date >= $1::date AND (p.created_at AT TIME ZONE 'Europe/Berlin')::date < $2::date GROUP BY e.nom_scientifique,v.nom,i.cycle_type,i.champignon`,[period.start,period.end]),
+    realPool.query(`SELECT 'LC'::text AS production_type,COALESCE(e.nom_scientifique,NULLIF(trim(i.cycle_type::text),''),'Espèce non renseignée') AS espece,COALESCE(v.nom,CASE WHEN position(' - ' in COALESCE(i.champignon,''))>0 THEN split_part(i.champignon,' - ',2) ELSE NULLIF(trim(i.champignon),'') END,'Variété non renseignée') AS variety,count(p.id)::int AS actual_units,0::numeric AS actual_kg FROM lc_pots p JOIN lc_lots l ON l.id=p.lc_lot_id JOIN isolements i ON i.id=COALESCE(l.parent_iso_id,l.isolation_id) LEFT JOIN especes e ON e.id_espece=i.espece_id LEFT JOIN espece_varietes v ON v.id=i.variety_id WHERE p.deleted_at IS NULL AND p.created_at::date >= $1::date AND p.created_at::date < $2::date GROUP BY e.nom_scientifique,v.nom,i.cycle_type,i.champignon`,[period.start,period.end]),
+    realPool.query(`SELECT 'GRAIN'::text AS production_type,COALESCE(e.nom_scientifique,NULLIF(trim(i.cycle_type::text),''),'Espèce non renseignée') AS espece,COALESCE(v.nom,CASE WHEN position(' - ' in COALESCE(i.champignon,''))>0 THEN split_part(i.champignon,' - ',2) ELSE NULLIF(trim(i.champignon),'') END,'Variété non renseignée') AS variety,count(u.id)::int AS actual_units,COALESCE(sum(u.capacity_final_kg),0)::numeric AS actual_kg FROM myc_grain_units u JOIN myc_grain_batches b ON b.id=u.batch_id JOIN isolements i ON i.id=b.parent_iso_id LEFT JOIN especes e ON e.id_espece=i.espece_id LEFT JOIN espece_varietes v ON v.id=i.variety_id WHERE u.inoculated_at IS NOT NULL AND (u.inoculated_at AT TIME ZONE 'Europe/Berlin')::date >= $1::date AND (u.inoculated_at AT TIME ZONE 'Europe/Berlin')::date < $2::date AND UPPER(COALESCE(u.statut,'')) <> 'SUPPRIME' GROUP BY e.nom_scientifique,v.nom,i.cycle_type,i.champignon`,[period.start,period.end]),
+    realPool.query(`SELECT trim(u.intended_customer) AS customer,COALESCE(e.nom_scientifique,NULLIF(trim(i.cycle_type::text),''),'Espèce non renseignée') AS espece,COALESCE(v.nom,CASE WHEN position(' - ' in COALESCE(i.champignon,''))>0 THEN split_part(i.champignon,' - ',2) ELSE NULLIF(trim(i.champignon),'') END,'Variété non renseignée') AS variety,u.container_type,u.capacity_final_kg,count(*)::int AS bag_count,COALESCE(sum(u.capacity_final_kg),0)::numeric AS total_kg,count(*) FILTER (WHERE u.inoculated_at IS NOT NULL)::int AS inoculated_count,count(*) FILTER (WHERE u.inoculated_at IS NULL)::int AS prepared_count FROM myc_grain_units u JOIN myc_grain_batches b ON b.id=u.batch_id JOIN isolements i ON i.id=b.parent_iso_id LEFT JOIN especes e ON e.id_espece=i.espece_id LEFT JOIN espece_varietes v ON v.id=i.variety_id WHERE NULLIF(trim(u.intended_customer),'') IS NOT NULL AND COALESCE((u.inoculated_at AT TIME ZONE 'Europe/Berlin')::date,(u.created_at AT TIME ZONE 'Europe/Berlin')::date) >= $1::date AND COALESCE((u.inoculated_at AT TIME ZONE 'Europe/Berlin')::date,(u.created_at AT TIME ZONE 'Europe/Berlin')::date) < $2::date AND UPPER(COALESCE(u.statut,'')) <> 'SUPPRIME' GROUP BY trim(u.intended_customer),e.nom_scientifique,v.nom,i.cycle_type,i.champignon,u.container_type,u.capacity_final_kg`,[period.start,period.end])
+  ]);
+  let actual=[...petri.rows,...lc.rows,...grain.rows],cust=customers.rows;const type=String(query.type||'').toUpperCase();if(type)actual=actual.filter(x=>x.production_type===type);if(query.customer)cust=cust.filter(x=>x.customer===query.customer);if(query.species)cust=cust.filter(x=>x.espece===query.species);if(query.variety)cust=cust.filter(x=>x.variety===query.variety);return {period,tab:String(query.tab||'targets'),actual,customers:cust};
+}
+app.get('/api/production/export.xlsx',async(req,res)=>{try{const d=await productionExportData(req.query);const wb=new ExcelJS.Workbook();const ws=wb.addWorksheet(d.tab==='customers'?'Clients prévus':'Production');if(d.tab==='customers'){ws.columns=[{header:'Client prévu',key:'customer',width:26},{header:'Espèce',key:'espece',width:24},{header:'Variété',key:'variety',width:28},{header:'Conditionnement',key:'container_type',width:18},{header:'Kg / sac-pot',key:'capacity_final_kg',width:14},{header:'Nombre',key:'bag_count',width:12},{header:'Poids total kg',key:'total_kg',width:16},{header:'Ensemencés',key:'inoculated_count',width:14},{header:'Préparés',key:'prepared_count',width:12}];d.customers.forEach(r=>ws.addRow(r));}else{ws.columns=[{header:'Type',key:'production_type',width:16},{header:'Espèce',key:'espece',width:24},{header:'Variété',key:'variety',width:30},{header:'Unités produites',key:'actual_units',width:18},{header:'Kg produits',key:'actual_kg',width:16}];d.actual.forEach(r=>ws.addRow(r));}ws.getRow(1).font={bold:true};const buf=await wb.xlsx.writeBuffer();res.setHeader('Content-Type','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');res.setHeader('Content-Disposition',`attachment; filename="production-${d.period.label}.xlsx"`);res.send(Buffer.from(buf));}catch(e){res.status(e.status||500).json({error:e.message});}});
+app.get('/api/production/export.pdf',async(req,res)=>{try{const d=await productionExportData(req.query);const doc=new PDFDocument({size:'A4',layout:'landscape',margin:30});const chunks=[];doc.on('data',c=>chunks.push(c));const done=new Promise((ok,ko)=>{doc.on('end',()=>ok(Buffer.concat(chunks)));doc.on('error',ko)});doc.fontSize(17).font('Helvetica-Bold').text(`Production - ${d.period.label}`);doc.moveDown(.4).fontSize(9).font('Helvetica');if(d.tab==='customers'){d.customers.forEach(r=>doc.text(`${r.customer} | ${r.espece} | ${r.variety} | ${r.container_type||'-'} | ${Number(r.capacity_final_kg||0)} kg x ${r.bag_count} = ${Number(r.total_kg||0)} kg`));}else{d.actual.forEach(r=>doc.text(`${r.production_type} | ${r.espece} | ${r.variety} | ${r.actual_units} unités${r.production_type==='GRAIN'?` | ${Number(r.actual_kg||0)} kg`:''}`));}doc.end();const buf=await done;res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition',`attachment; filename="production-${d.period.label}.pdf"`);res.send(buf);}catch(e){res.status(e.status||500).json({error:e.message});}});
 
 app.post('/api/production/targets', requirePermission('users.manage'), async (req,res) => {
   try {
