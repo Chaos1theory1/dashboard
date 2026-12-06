@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="fr" class="mtd-shell-loading">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Mycelium Tech Digital – Production</title>
+  <link rel="icon" href="images/logo-agro.jpeg" type="image/jpeg">
+  <link rel="stylesheet" href="css/bootstrap.css">
+  <link rel="stylesheet" href="css/fonts.css">
+  <link rel="stylesheet" href="css/style.css">
+  <style>
+    .production-page{max-width:1450px;margin:0 auto;padding:22px 18px 50px}
+    .prod-toolbar{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+    .prod-month{width:190px}.prod-month label{display:block;margin-bottom:5px;font-weight:800;font-size:11px}
+    .prod-month input{height:42px}
+    .prod-tabs{display:flex;gap:8px;margin-bottom:18px;border-bottom:1px solid #dfe7e1;padding-bottom:10px}
+    .prod-tab{border:1px solid #d9e3dc;background:#fff;color:#405047;border-radius:10px;padding:10px 14px;font-weight:800;cursor:pointer}
+    .prod-tab.active{background:#e5f6ea;color:#1f7a41;border-color:#94cfa5}
+    .prod-panel{display:none}.prod-panel.active{display:block}
+    .prod-card{background:#fff;border:1px solid #e0e8e2;border-radius:16px;box-shadow:0 6px 20px rgba(18,48,28,.06);padding:20px;margin-bottom:16px}
+    .prod-card h2,.prod-card h3{margin:0 0 6px}.prod-sub{color:#718078;font-size:12px;margin:0 0 16px}
+    .prod-grid{display:grid;grid-template-columns:repeat(6,minmax(140px,1fr));gap:10px;align-items:end}
+    .prod-grid .wide{grid-column:span 2}.prod-field label{display:block;font-size:10px;font-weight:900;text-transform:uppercase;letter-spacing:.04em;margin-bottom:5px;color:#5a685f}
+    .prod-field input,.prod-field select,.prod-field textarea{width:100%;margin:0!important;min-height:42px}
+    .prod-field textarea{min-height:42px;height:42px;resize:vertical}
+    .prod-actions{display:flex;gap:8px;align-items:center}.prod-btn{border:0;border-radius:10px;padding:11px 14px;font-weight:900;cursor:pointer}.prod-btn.green{background:#2f9f57;color:#fff}.prod-btn.red{background:#d94b42;color:#fff}.prod-btn.light{background:#eef3ef;color:#35433a}
+    .prod-summary{display:grid;grid-template-columns:repeat(4,minmax(150px,1fr));gap:10px;margin-bottom:16px}.prod-stat{background:#103e25;color:#fff;border-radius:12px;padding:14px}.prod-stat small{display:block;opacity:.76;text-transform:uppercase;font-weight:800;font-size:9px;letter-spacing:.05em}.prod-stat strong{display:block;font-size:22px;margin-top:3px}
+    .prod-table-wrap{overflow:auto;border:1px solid #e2e9e3;border-radius:12px}.prod-table{width:100%;min-width:920px;border-collapse:collapse}.prod-table th,.prod-table td{padding:10px;border-bottom:1px solid #edf1ee;text-align:left;font-size:12px}.prod-table th{background:#f2f6f3;text-transform:uppercase;font-size:9px;letter-spacing:.05em;color:#59685f}.prod-table tr:last-child td{border-bottom:0}.prod-muted{color:#7d8a82;font-size:11px}.prod-variety{font-weight:800;color:#1f7a41}.prod-badge{display:inline-block;border-radius:999px;padding:4px 8px;font-size:9px;font-weight:900}.prod-badge.petri{background:#e8f4ff;color:#24639a}.prod-badge.lc{background:#eaf8ef;color:#1f7a41}.prod-badge.grain{background:#fff3dc;color:#8a5c14}
+    .prod-progress{width:140px;height:7px;background:#edf2ee;border-radius:999px;overflow:hidden;margin-top:4px}.prod-progress span{display:block;height:100%;background:#32a65a;border-radius:999px}
+    .prod-empty{padding:24px;text-align:center;color:#718078}.prod-note{padding:10px 12px;border-radius:9px;background:#f7faf8;color:#526058;font-size:11px;margin-top:10px}.prod-error{display:none;padding:11px 12px;background:#fff0ee;color:#a2382e;border-radius:9px;margin-bottom:12px;font-weight:800}.prod-error.show{display:block}
+    @media(max-width:1050px){.prod-grid{grid-template-columns:repeat(3,1fr)}.prod-summary{grid-template-columns:repeat(2,1fr)}}
+    @media(max-width:650px){.production-page{padding:14px}.prod-grid{grid-template-columns:1fr}.prod-grid .wide{grid-column:span 1}.prod-summary{grid-template-columns:1fr}.prod-tabs{overflow:auto}.prod-tab{white-space:nowrap}}
+  </style>
+</head>
+<body>
+<main class="production-page">
+  <div class="prod-toolbar">
+    <div class="prod-month"><label for="prod-month">Mois de production</label><input id="prod-month" type="month"></div>
+    <button class="prod-btn light" id="prod-refresh" type="button">Actualiser</button>
+  </div>
+  <div id="prod-error" class="prod-error"></div>
+  <div class="prod-tabs">
+    <button class="prod-tab active" data-tab="targets" type="button">Objectifs mensuels</button>
+    <button class="prod-tab" data-tab="customers" type="button">Clients prévus</button>
+  </div>
+
+  <section id="tab-targets" class="prod-panel active">
+    <div class="prod-card" id="target-editor-card">
+      <h2>Définir un objectif mensuel</h2>
+      <p class="prod-sub">Les objectifs sont enregistrés par type de production, espèce et variété. Pour le grain, vous pouvez suivre simultanément le nombre de sacs/pots et les kilogrammes.</p>
+      <div class="prod-grid">
+        <div class="prod-field"><label>Production</label><select id="target-type"><option value="PETRI">Petri</option><option value="LC">LC</option><option value="GRAIN">Grain spawn</option></select></div>
+        <div class="prod-field"><label>Espèce</label><select id="target-species"></select></div>
+        <div class="prod-field wide"><label>Variété</label><select id="target-variety"></select></div>
+        <div class="prod-field"><label>Objectif unités</label><input id="target-units" type="number" min="0" step="1" placeholder="Ex : 300"></div>
+        <div class="prod-field" id="target-kg-field"><label>Objectif kg</label><input id="target-kg" type="number" min="0" step="0.01" placeholder="Ex : 600"></div>
+        <div class="prod-field wide"><label>Note</label><textarea id="target-note" maxlength="500" placeholder="Optionnel"></textarea></div>
+        <div class="prod-actions"><button class="prod-btn green" id="save-target" type="button">Enregistrer</button></div>
+      </div>
+      <div class="prod-note" id="target-rights-note"></div>
+    </div>
+
+    <div id="target-summary" class="prod-summary"></div>
+    <div class="prod-card">
+      <h3>Objectifs et production réelle</h3>
+      <p class="prod-sub">La production Petri et LC est comptée en unités créées pendant le mois. Le grain est compté à partir des unités ensemencées et additionne leur capacité finale réelle.</p>
+      <div class="prod-table-wrap"><table class="prod-table"><thead><tr><th>Type</th><th>Espèce</th><th>Variété</th><th>Objectif</th><th>Produit</th><th>Progression</th><th>Note</th><th></th></tr></thead><tbody id="targets-body"></tbody></table></div>
+    </div>
+  </section>
+
+  <section id="tab-customers" class="prod-panel">
+    <div id="customer-summary" class="prod-summary"></div>
+    <div class="prod-card">
+      <h2>Production affectée aux clients prévus</h2>
+      <p class="prod-sub">Chaque ligne conserve son format réel. Si un client reçoit plusieurs tailles de sacs, elles sont affichées séparément afin que le total en kg reste exact.</p>
+      <div class="prod-table-wrap"><table class="prod-table"><thead><tr><th>Client prévu</th><th>Espèce</th><th>Variété</th><th>Conditionnement</th><th>Kg / sac-pot</th><th>Nombre</th><th>Poids total</th><th>État</th></tr></thead><tbody id="customers-body"></tbody></table></div>
+    </div>
+  </section>
+</main>
+<script src="js/admin-auth.js"></script>
+<script>
+(function(){
+  const $=id=>document.getElementById(id);let state={catalog:[],targets:[],actual:[],customers:[],can_edit_targets:false};
+  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const num=(v,d=0)=>Number(v||0).toLocaleString('fr-FR',{minimumFractionDigits:d,maximumFractionDigits:2});
+  const monthNow=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`};
+  function error(msg=''){const e=$('prod-error');e.textContent=msg;e.classList.toggle('show',!!msg)}
+  async function api(url,opt={}){const r=await fetch(url,{credentials:'same-origin',cache:'no-store',...opt,headers:{'Content-Type':'application/json',...(opt.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Erreur serveur');return d}
+  function setTab(name){document.querySelectorAll('.prod-tab').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));document.querySelectorAll('.prod-panel').forEach(p=>p.classList.toggle('active',p.id==='tab-'+name))}
+  function fillSpecies(){const s=$('target-species');s.innerHTML=state.catalog.map(x=>`<option value="${x.id_espece}">${esc(x.nom_scientifique)}</option>`).join('');fillVarieties()}
+  function fillVarieties(){const sid=Number($('target-species').value||0),sp=state.catalog.find(x=>Number(x.id_espece)===sid);$('target-variety').innerHTML=(sp?.varieties||[]).map(v=>`<option value="${v.id}">${esc(v.nom)}</option>`).join('')||'<option value="">Aucune variété active</option>'}
+  function typeLabel(t){return t==='PETRI'?'Petri':t==='LC'?'LC':'Grain spawn'}
+  function actualFor(t){return state.actual.filter(x=>x.production_type===t)}
+  function key(x){return `${x.production_type}|${Number(x.espece_id||0)}|${Number(x.variety_id||0)}`}
+  function mergedRows(){const map=new Map();state.actual.forEach(a=>map.set(key(a),{...a,target:null}));state.targets.forEach(t=>{const k=key(t);const old=map.get(k)||{production_type:t.production_type,espece_id:t.espece_id,variety_id:t.variety_id,espece:t.espece,variety:t.variety,actual_units:0,actual_kg:0};map.set(k,{...old,target:t,espece:t.espece,variety:t.variety})});return [...map.values()].sort((a,b)=>a.production_type.localeCompare(b.production_type)||String(a.espece).localeCompare(String(b.espece),'fr')||String(a.variety).localeCompare(String(b.variety),'fr'))}
+  function renderTargets(){
+    const rows=mergedRows();let totalTargets=state.targets.length,petri=actualFor('PETRI').reduce((s,x)=>s+Number(x.actual_units||0),0),lc=actualFor('LC').reduce((s,x)=>s+Number(x.actual_units||0),0),kg=actualFor('GRAIN').reduce((s,x)=>s+Number(x.actual_kg||0),0);
+    $('target-summary').innerHTML=`<div class="prod-stat"><small>Objectifs définis</small><strong>${totalTargets}</strong></div><div class="prod-stat"><small>Petri produits</small><strong>${petri}</strong></div><div class="prod-stat"><small>LC produits</small><strong>${lc}</strong></div><div class="prod-stat"><small>Grain produit</small><strong>${num(kg)} kg</strong></div>`;
+    $('targets-body').innerHTML=rows.length?rows.map(r=>{const t=r.target;const au=Number(r.actual_units||0),ak=Number(r.actual_kg||0),tu=Number(t?.target_units||0),tk=Number(t?.target_kg||0);const basis=r.production_type==='GRAIN'&&tk>0?{a:ak,t:tk,s:`${num(tk)} kg`}:{a:au,t:tu,s:tu?`${tu} unités`:'—'};const actual=r.production_type==='GRAIN'?`${au} unité${au>1?'s':''} · ${num(ak)} kg`:`${au} unité${au>1?'s':''}`;const pct=basis.t>0?Math.min(100,(basis.a/basis.t)*100):0;return `<tr><td><span class="prod-badge ${r.production_type.toLowerCase()}">${esc(typeLabel(r.production_type))}</span></td><td>${esc(r.espece)}</td><td class="prod-variety">${esc(r.variety)}</td><td>${esc(basis.s)}${r.production_type==='GRAIN'&&tu>0&&tk>0?`<div class="prod-muted">${tu} sacs/pots</div>`:''}</td><td>${actual}</td><td>${basis.t>0?`${num(pct,1)}%<div class="prod-progress"><span style="width:${pct}%"></span></div>`:'<span class="prod-muted">Aucun objectif</span>'}</td><td>${esc(t?.note||'—')}</td><td>${t&&state.can_edit_targets?`<button class="prod-btn red" style="padding:7px 9px" onclick="window.deleteTarget(${t.id})">Supprimer</button>`:''}</td></tr>`}).join(''):'<tr><td colspan="8" class="prod-empty">Aucune donnée de production pour ce mois.</td></tr>';
+  }
+  function renderCustomers(){const rows=state.customers;const customers=new Set(rows.map(x=>x.customer));const bags=rows.reduce((s,x)=>s+Number(x.bag_count||0),0),kg=rows.reduce((s,x)=>s+Number(x.total_kg||0),0),prepared=rows.reduce((s,x)=>s+Number(x.prepared_count||0),0);$('customer-summary').innerHTML=`<div class="prod-stat"><small>Clients prévus</small><strong>${customers.size}</strong></div><div class="prod-stat"><small>Sacs / pots affectés</small><strong>${bags}</strong></div><div class="prod-stat"><small>Poids total</small><strong>${num(kg)} kg</strong></div><div class="prod-stat"><small>Encore préparés</small><strong>${prepared}</strong></div>`;$('customers-body').innerHTML=rows.length?rows.map(r=>`<tr><td><strong>${esc(r.customer)}</strong></td><td>${esc(r.espece)}</td><td class="prod-variety">${esc(r.variety)}</td><td>${esc(r.container_type||'—')}</td><td>${num(r.capacity_final_kg)} kg</td><td>${r.bag_count}</td><td><strong>${num(r.total_kg)} kg</strong></td><td>${Number(r.inoculated_count||0)} ensemencé${Number(r.inoculated_count||0)>1?'s':''}<div class="prod-muted">${Number(r.prepared_count||0)} préparé${Number(r.prepared_count||0)>1?'s':''}</div></td></tr>`).join(''):'<tr><td colspan="8" class="prod-empty">Aucun client prévu pour ce mois.</td></tr>'}
+  function rights(){const edit=state.can_edit_targets;$('save-target').disabled=!edit;document.querySelectorAll('#target-editor-card input,#target-editor-card select,#target-editor-card textarea').forEach(x=>x.disabled=!edit);$('target-rights-note').textContent=edit?'Administrateur : vous pouvez créer ou modifier les objectifs du mois.':'Consultation uniquement : seuls les administrateurs peuvent modifier les objectifs.'}
+  async function load(){error('');try{state=await api('/api/production/overview?month='+encodeURIComponent($('prod-month').value||monthNow()));fillSpecies();rights();renderTargets();renderCustomers()}catch(e){error(e.message)}}
+  async function save(){try{error('');await api('/api/production/targets',{method:'POST',body:JSON.stringify({month:$('prod-month').value,production_type:$('target-type').value,espece_id:Number($('target-species').value),variety_id:Number($('target-variety').value),target_units:Number($('target-units').value||0),target_kg:Number($('target-kg').value||0),note:$('target-note').value})});$('target-note').value='';await load()}catch(e){error(e.message)}}
+  window.deleteTarget=async id=>{if(!confirm('Supprimer cet objectif mensuel ?'))return;try{await api('/api/production/targets/'+id,{method:'DELETE'});await load()}catch(e){error(e.message)}};
+  document.addEventListener('DOMContentLoaded',()=>{if(typeof requireAdminAuth==='function')requireAdminAuth();$('prod-month').value=monthNow();document.querySelectorAll('.prod-tab').forEach(b=>b.addEventListener('click',()=>setTab(b.dataset.tab)));$('prod-refresh').addEventListener('click',load);$('prod-month').addEventListener('change',load);$('target-species').addEventListener('change',fillVarieties);$('target-type').addEventListener('change',()=>{$('target-kg-field').style.opacity=$('target-type').value==='GRAIN'?'1':'.4';$('target-kg').disabled=!state.can_edit_targets||$('target-type').value!=='GRAIN'});$('save-target').addEventListener('click',save);load()});
+})();
+</script>
+</body>
+</html>

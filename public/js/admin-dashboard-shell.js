@@ -17,6 +17,8 @@
     'admin-taches.html':{icon:'clipboard-check',title:'Tâches obligatoires',subtitle:'Contrôles réellement dus aujourd’hui, retards et échéances calculés depuis la base.'},
     'admin-users.html':{icon:'users',title:'Gestion des utilisateurs',subtitle:'Comptes, rôles, état d’accès et activité de production.'},
     'admin-approvals.html':{icon:'shield-check',title:'Demandes d’approbation',subtitle:'Validez les opérations sensibles soumises par les opérateurs.'},
+    'admin-production.html':{icon:'factory',title:'Production',subtitle:'Objectifs mensuels, suivi réel par espèce / variété et allocations par client.'},
+
     'change-password.html':{icon:'key-round',title:'Sécurité du compte',subtitle:'Mise à jour du mot de passe utilisateur.'}
   };
 
@@ -39,6 +41,9 @@
     ]},
     {label:'APPROBATIONS',admin:true,items:[
       ['admin-approvals.html','shield-check','Demandes d’approbation','admin']
+    ]},
+    {label:'PRODUCTION',items:[
+      ['admin-production.html','factory','Production']
     ]}
   ];
 

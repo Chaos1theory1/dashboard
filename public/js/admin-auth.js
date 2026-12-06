@@ -56,6 +56,11 @@
       title: "Journal mycélium sur grain",
       text: "Le journal mesure l'évolution de la colonisation de chaque pot ou sac, avec propagation, contrôles de contamination, température, photos et conclusion.",
       action: "Une saisie de démonstration est immédiatement visible dans la session, mais disparaît à sa fermeture."
+    },
+    "admin-production.html": {
+      title: "Production",
+      text: "Cette page compare les objectifs mensuels avec la production réelle par espèce et variété, et regroupe les pots/sacs grain affectés à chaque client prévu.",
+      action: "Consultez les objectifs, les kilogrammes réellement produits et la répartition des formats par client. Seuls les administrateurs peuvent modifier les objectifs."
     }
   };
 
