@@ -7092,6 +7092,9 @@ app.post('/api/grain-units/:id/journal', async (req, res) => {
     const unitId = Number(req.params.id);
     const b = req.body || {};
     const requestedDay = Number(b.day_index || 0);
+    if (!Number.isInteger(requestedDay) || requestedDay < 0) {
+      return res.status(400).json({ error: 'Jour de suivi grain invalide.' });
+    }
     await client.query('BEGIN');
 
     const unitQ = await client.query(`
@@ -7127,9 +7130,20 @@ app.post('/api/grain-units/:id/journal', async (req, res) => {
       ? requestedDay
       : Number(unit.current_day || 0);
 
-    const logicalDate = new Date(String(unit.inoculation_date).slice(0,10) + 'T12:00:00');
-    logicalDate.setDate(logicalDate.getDate() + dayIndex);
-    const journalDate = `${logicalDate.getFullYear()}-${String(logicalDate.getMonth()+1).padStart(2,'0')}-${String(logicalDate.getDate()).padStart(2,'0')}`;
+    // PostgreSQL may deserialize a DATE as a JavaScript Date object. Converting that
+    // with String(...).slice(0,10) yields values such as "Sat Dec 05", which then
+    // becomes NaN-NaN-NaN when rebuilt as a date. Keep the calculation in PostgreSQL.
+    const journalDateQ = await client.query(`
+      SELECT ((inoculated_at AT TIME ZONE 'Africa/Tunis')::date + $2::int)::date AS journal_date
+      FROM myc_grain_units
+      WHERE id=$1
+      LIMIT 1
+    `, [unitId, dayIndex]);
+    const journalDate = journalDateQ.rows[0]?.journal_date || null;
+    if (!journalDate) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Date de semencement invalide : impossible de calculer la date du suivi.' });
+    }
 
     const existingJournal = await client.query(
       `SELECT id FROM myc_grain_journal WHERE grain_unit_id=$1 AND day_index=$2 LIMIT 1`,
@@ -7197,6 +7211,16 @@ app.post('/api/grain-units/:id/journal', async (req, res) => {
       String(b.operator_name || req.adminSession?.username || 'Admin')
     ]);
 
+    // A confirmed contamination must also update the Grain unit itself, not only
+    // the journal row, so every list/dashboard immediately reflects the quarantine state.
+    if (contamination === 'CONFIRMEE' || conclusion === 'CONTAMINE') {
+      await client.query(`
+        UPDATE myc_grain_units
+           SET statut='CONTAMINE', updated_at=now()
+         WHERE id=$1
+      `, [unitId]);
+    }
+
     if (String(b.photo_url || '').trim() && b.set_as_reference === true) {
       await client.query(`
         INSERT INTO myc_grain_reference_images(batch_id,grain_unit_id,journal_id,day_index,file_url,created_at)
@@ -7214,7 +7238,7 @@ app.post('/api/grain-units/:id/journal', async (req, res) => {
       itemId:unitId,
       itemLabel:unit.code || `Grain unité ID ${unitId}`,
       dayIndex,
-      details:{batch_id:unit.batch_id,journal_id:saved.rows[0].id,journal_date:journalDate}
+      details:{batch_id:unit.batch_id,journal_id:saved.rows[0].id,journal_date:saved.rows[0].journal_date || journalDate}
     });
 
     res.status(existingJournal.rows.length ? 200 : 201).json(saved.rows[0]);
