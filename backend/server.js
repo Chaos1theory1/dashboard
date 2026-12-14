@@ -7035,7 +7035,7 @@ app.post('/api/grain-inoculations', async (req, res) => {
 
     await client.query(`
       UPDATE myc_grain_units
-      SET statut='ENSEMENCE',
+      SET statut='EN_INCUBATION',
           inoculation_source_type=$2,
           source_grain_unit_id=$3,
           source_grain_unit_code=$4,
