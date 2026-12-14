@@ -57,32 +57,27 @@
   </div>
   <div id="prod-error" class="prod-error"></div>
   <div class="prod-tabs">
-    <button class="prod-tab active" data-tab="targets" type="button">Objectifs mensuels</button>
+    <button class="prod-tab active" data-tab="overview" type="button">Vue production</button>
     <button class="prod-tab" data-tab="customers" type="button">Clients prévus</button>
   </div>
 
-  <section id="tab-targets" class="prod-panel active">
-    <div class="prod-card" id="target-editor-card">
-      <h2>Définir un objectif mensuel</h2>
-      <p class="prod-sub">Les objectifs sont enregistrés par type de production, espèce et variété. Petri est suivi en unités, LC en litres, et le grain en sacs/pots + kilogrammes.</p>
-      <div class="prod-grid">
-        <div class="prod-field"><label>Production</label><select id="target-type"><option value="PETRI">Petri</option><option value="LC">LC</option><option value="GRAIN">Grain spawn</option></select></div>
-        <div class="prod-field"><label>Espèce</label><select id="target-species"></select></div>
-        <div class="prod-field wide"><label>Variété</label><select id="target-variety"></select></div>
-        <div class="prod-field" id="target-units-field"><label>Objectif unités</label><input id="target-units" type="number" min="0" step="1" placeholder="Ex : 300"></div>
-        <div class="prod-field" id="target-liters-field"><label>Objectif litres LC</label><input id="target-liters" type="number" min="0" step="0.01" placeholder="Ex : 50"></div>
-        <div class="prod-field" id="target-kg-field"><label>Objectif kg grain</label><input id="target-kg" type="number" min="0" step="0.01" placeholder="Ex : 600"></div>
-        <div class="prod-field wide"><label>Note</label><textarea id="target-note" maxlength="500" placeholder="Optionnel"></textarea></div>
-        <div class="prod-actions"><button class="prod-btn green" id="save-target" type="button">Enregistrer</button></div>
+  <section id="tab-overview" class="prod-panel active">
+    <div class="prod-card" id="production-filter-card">
+      <h2>Vue de production</h2>
+      <p class="prod-sub">Consultez la production réelle par mois ou par année. Les filtres permettent d’afficher tous les éléments ou de limiter la vue par type de production, espèce et variété.</p>
+      <div class="prod-filter-row">
+        <div><label for="production-filter">Production</label><select id="production-filter"><option value="">Toutes les productions</option><option value="PETRI">Petri</option><option value="LC">LC</option><option value="GRAIN">Grain spawn</option></select></div>
+        <div><label for="overview-species-filter">Espèce</label><select id="overview-species-filter"><option value="">Toutes les espèces</option></select></div>
+        <div><label for="overview-variety-filter">Variété</label><select id="overview-variety-filter"><option value="">Toutes les variétés</option></select></div>
       </div>
-      <div class="prod-note" id="target-rights-note"></div>
+      <div class="prod-note">Les variétés proposées sont automatiquement limitées à l’espèce sélectionnée. Choisissez « Toutes les espèces » et « Toutes les variétés » pour afficher l’ensemble de la production.</div>
     </div>
 
     <div id="target-summary" class="prod-summary"></div>
     <div class="prod-card">
-      <h3>Objectifs et production réelle</h3>
+      <h3>Production réelle</h3>
       <p class="prod-sub">Petri est compté en unités. LC additionne le volume réel des pots en litres. Le grain détaille chaque taille de sac/pot et additionne la capacité finale réelle.</p>
-      <div class="prod-table-wrap"><table class="prod-table"><thead><tr><th>Type</th><th>Espèce</th><th>Variété</th><th>Objectif</th><th>Produit</th><th>Progression</th><th>Note</th><th></th></tr></thead><tbody id="targets-body"></tbody></table></div>
+      <div class="prod-table-wrap"><table class="prod-table"><thead><tr><th>Type</th><th>Espèce</th><th>Variété</th><th>Produit</th><th>Action</th></tr></thead><tbody id="targets-body"></tbody></table></div>
     </div>
   </section>
 
@@ -131,8 +126,9 @@
 <script>
 (function(){
   const $=id=>document.getElementById(id);
-  let state={catalog:[],targets:[],actual:[],customers:[],can_edit_targets:false,scope:'month'};
-  let scope='month',typeFilter='';
+  let state={catalog:[],actual:[],customers:[],scope:'month'};
+  let scope='month';
+  const overviewFilters={type:'',species:'',variety:''};
   const customerFilters={customer:'',species:'',variety:''};
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const num=(v,d=0)=>Number(v||0).toLocaleString('fr-FR',{minimumFractionDigits:d,maximumFractionDigits:2});
@@ -142,37 +138,42 @@
   async function api(url,opt={}){const r=await fetch(url,{credentials:'same-origin',cache:'no-store',...opt,headers:{'Content-Type':'application/json',...(opt.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Erreur serveur');return d}
   function periodQuery(){return scope==='year'?`scope=year&year=${encodeURIComponent($('prod-year').value||yearNow())}`:`scope=month&month=${encodeURIComponent($('prod-month').value||monthNow())}`}
   function setTab(name){document.querySelectorAll('.prod-tab').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));document.querySelectorAll('.prod-panel').forEach(p=>p.classList.toggle('active',p.id==='tab-'+name))}
-  function fillSpecies(){const s=$('target-species');s.innerHTML=state.catalog.map(x=>`<option value="${x.id_espece}">${esc(x.nom_scientifique)}</option>`).join('');fillVarieties()}
-  function fillVarieties(){const sid=Number($('target-species').value||0),sp=state.catalog.find(x=>Number(x.id_espece)===sid);$('target-variety').innerHTML=(sp?.varieties||[]).map(v=>`<option value="${v.id}">${esc(v.nom)}</option>`).join('')||'<option value="">Aucune variété active</option>'}
+  function fillOverviewFilters(){
+    const speciesSelect=$('overview-species-filter');
+    const varietySelect=$('overview-variety-filter');
+    const species=[...new Set(state.actual.map(x=>String(x.espece||'')).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr'));
+    speciesSelect.innerHTML='<option value="">Toutes les espèces</option>'+species.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('');
+    if(!species.includes(overviewFilters.species)) overviewFilters.species='';
+    speciesSelect.value=overviewFilters.species;
+    const varietyBase=state.actual.filter(x=>!overviewFilters.species||String(x.espece||'')===overviewFilters.species);
+    const varieties=[...new Set(varietyBase.map(x=>String(x.variety||'')).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr'));
+    varietySelect.innerHTML='<option value="">Toutes les variétés</option>'+varieties.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('');
+    if(!varieties.includes(overviewFilters.variety)) overviewFilters.variety='';
+    varietySelect.value=overviewFilters.variety;
+    $('production-filter').value=overviewFilters.type;
+  }
   function typeLabel(t){return t==='PETRI'?'Petri':t==='LC'?'LC':'Grain spawn'}
   function actualFor(t){return state.actual.filter(x=>x.production_type===t)}
-  function key(x){return `${x.production_type}|${Number(x.espece_id||0)}|${Number(x.variety_id||0)}`}
-  function mergedRows(){const map=new Map();state.actual.forEach(a=>map.set(key(a),{...a,target:null}));state.targets.forEach(t=>{const k=key(t);const old=map.get(k)||{production_type:t.production_type,espece_id:t.espece_id,variety_id:t.variety_id,espece:t.espece,variety:t.variety,actual_units:0,actual_kg:0,actual_liters:0,grain_breakdown:[]};map.set(k,{...old,target:t,espece:t.espece,variety:t.variety})});return [...map.values()].sort((a,b)=>a.production_type.localeCompare(b.production_type)||String(a.espece).localeCompare(String(b.espece),'fr')||String(a.variety).localeCompare(String(b.variety),'fr'))}
-  function toggleType(t){typeFilter=typeFilter===t?'':t;renderTargets()}
+  function overviewRows(){return state.actual.filter(r=>(!overviewFilters.type||r.production_type===overviewFilters.type)&&(!overviewFilters.species||String(r.espece||'')===overviewFilters.species)&&(!overviewFilters.variety||String(r.variety||'')===overviewFilters.variety)).sort((a,b)=>a.production_type.localeCompare(b.production_type)||String(a.espece).localeCompare(String(b.espece),'fr')||String(a.variety).localeCompare(String(b.variety),'fr'))}
+  function toggleType(t){overviewFilters.type=overviewFilters.type===t?'':t;fillOverviewFilters();renderTargets()}
   function renderTargets(){
-    const all=mergedRows(),rows=typeFilter?all.filter(r=>r.production_type===typeFilter):all;
-    const totalTargets=state.targets.length;
-    const petri=actualFor('PETRI').reduce((s,x)=>s+Number(x.actual_units||0),0);
-    const lcLiters=actualFor('LC').reduce((s,x)=>s+Number(x.actual_liters||0),0);
-    const grainKg=actualFor('GRAIN').reduce((s,x)=>s+Number(x.actual_kg||0),0);
-    $('target-summary').innerHTML=`<div class="prod-stat"><small>Objectifs définis</small><strong>${totalTargets}</strong></div><div class="prod-stat clickable ${typeFilter==='PETRI'?'active':''}" data-type="PETRI"><small>Petri produits</small><strong>${petri}</strong></div><div class="prod-stat clickable ${typeFilter==='LC'?'active':''}" data-type="LC"><small>LC produit</small><strong>${num(lcLiters)} L</strong></div><div class="prod-stat clickable ${typeFilter==='GRAIN'?'active':''}" data-type="GRAIN"><small>Grain produit</small><strong>${num(grainKg)} kg</strong></div>`;
-    document.querySelectorAll('#target-summary .prod-stat.clickable').forEach(x=>x.onclick=()=>toggleType(x.dataset.type));
+    const rows=overviewRows();
+    const filteredActual=state.actual.filter(r=>(!overviewFilters.species||String(r.espece||'')===overviewFilters.species)&&(!overviewFilters.variety||String(r.variety||'')===overviewFilters.variety));
+    const petri=filteredActual.filter(x=>x.production_type==='PETRI').reduce((s,x)=>s+Number(x.actual_units||0),0);
+    const lcLiters=filteredActual.filter(x=>x.production_type==='LC').reduce((s,x)=>s+Number(x.actual_liters||0),0);
+    const grainKg=filteredActual.filter(x=>x.production_type==='GRAIN').reduce((s,x)=>s+Number(x.actual_kg||0),0);
+    $('target-summary').innerHTML=`<div class="prod-stat clickable ${overviewFilters.type===''?'active':''}" data-type=""><small>Toute production</small><strong>${rows.length}</strong></div><div class="prod-stat clickable ${overviewFilters.type==='PETRI'?'active':''}" data-type="PETRI"><small>Petri produits</small><strong>${petri}</strong></div><div class="prod-stat clickable ${overviewFilters.type==='LC'?'active':''}" data-type="LC"><small>LC produit</small><strong>${num(lcLiters)} L</strong></div><div class="prod-stat clickable ${overviewFilters.type==='GRAIN'?'active':''}" data-type="GRAIN"><small>Grain produit</small><strong>${num(grainKg)} kg</strong></div>`;
+    document.querySelectorAll('#target-summary .prod-stat.clickable').forEach(x=>x.onclick=()=>{overviewFilters.type=x.dataset.type||'';fillOverviewFilters();renderTargets()});
     $('targets-body').innerHTML=rows.length?rows.map(r=>{
-      const t=r.target,au=Number(r.actual_units||0),ak=Number(r.actual_kg||0),al=Number(r.actual_liters||0),tu=Number(t?.target_units||0),tk=Number(t?.target_kg||0),tl=Number(t?.target_liters||0);
-      let basis,actual;
+      const au=Number(r.actual_units||0),ak=Number(r.actual_kg||0),al=Number(r.actual_liters||0);
+      let actual;
       if(r.production_type==='GRAIN'){
-        basis=tk>0?{a:ak,t:tk,s:`${num(tk)} kg`}:{a:au,t:tu,s:tu?`${tu} sacs/pots`:'—'};
         const lines=(r.grain_breakdown||[]).map(b=>`<div class="prod-breakdown-line">${Number(b.bag_count||0)} ${String(b.container_type||'').toUpperCase()==='SAC'?'sacs':'pots'} × ${num(b.capacity_final_kg)} kg = <strong>${num(b.total_kg)} kg</strong></div>`).join('');
         actual=`<div class="prod-breakdown">${lines}<div class="prod-breakdown-total">Total : ${au} sacs/pots · ${num(ak)} kg</div></div>`;
-      }else if(r.production_type==='LC'){
-        basis=tl>0?{a:al,t:tl,s:`${num(tl)} L`}:{a:al,t:0,s:'—'};
-        actual=`<strong>${num(al)} L</strong><span class="prod-secondary">${au} pot${au>1?'s':''}</span>`;
-      }else{
-        basis={a:au,t:tu,s:tu?`${tu} unités`:'—'};actual=`${au} unité${au>1?'s':''}`;
-      }
-      const pct=basis.t>0?Math.min(100,(basis.a/basis.t)*100):0;
-      return `<tr><td><span class="prod-badge ${r.production_type.toLowerCase()}">${esc(typeLabel(r.production_type))}</span></td><td>${esc(r.espece)}</td><td class="prod-variety">${esc(r.variety)}</td><td>${esc(basis.s)}${r.production_type==='GRAIN'&&tu>0&&tk>0?`<div class="prod-muted">${tu} sacs/pots</div>`:''}</td><td>${actual}</td><td>${basis.t>0?`${num(pct,1)}%<div class="prod-progress"><span style="width:${pct}%"></span></div>`:'<span class="prod-muted">Aucun objectif</span>'}</td><td>${esc(t?.note||'—')}</td><td><div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="prod-item-action" onclick="window.openProductionItems('${r.production_type}',${Number(r.espece_id||0)},${Number(r.variety_id||0)},${JSON.stringify(String(r.espece||''))},${JSON.stringify(String(r.variety||''))})">Voir ${r.production_type==='PETRI'?'les boîtes':r.production_type==='LC'?'les pots':'les sacs/pots'}</button>${t&&state.can_edit_targets&&scope==='month'?`<button class="prod-btn red" style="padding:7px 9px" onclick="window.deleteTarget(${t.id})">Supprimer</button>`:''}</div></td></tr>`
-    }).join(''):`<tr><td colspan="8" class="prod-empty">Aucune donnée ${typeFilter?'pour ce type de production ':''}${scope==='year'?'pour cette année':'pour ce mois'}.</td></tr>`;
+      }else if(r.production_type==='LC') actual=`<strong>${num(al)} L</strong><span class="prod-secondary">${au} pot${au>1?'s':''}</span>`;
+      else actual=`${au} unité${au>1?'s':''}`;
+      return `<tr><td><span class="prod-badge ${r.production_type.toLowerCase()}">${esc(typeLabel(r.production_type))}</span></td><td>${esc(r.espece)}</td><td class="prod-variety">${esc(r.variety)}</td><td>${actual}</td><td><button type="button" class="prod-item-action" onclick="window.openProductionItems('${r.production_type}',${Number(r.espece_id||0)},${Number(r.variety_id||0)},${JSON.stringify(String(r.espece||''))},${JSON.stringify(String(r.variety||''))})">Voir ${r.production_type==='PETRI'?'les boîtes':r.production_type==='LC'?'les pots':'les sacs/pots'}</button></td></tr>`;
+    }).join(''):`<tr><td colspan="5" class="prod-empty">Aucune production avec ces filtres ${scope==='year'?'pour cette année':'pour ce mois'}.</td></tr>`;
   }
   function unique(vals){return [...new Set(vals.filter(Boolean))].sort((a,b)=>String(a).localeCompare(String(b),'fr'))}
   function fillCustomerFilters(){
@@ -216,13 +217,10 @@
   }
   function closeCustomerUnits(){ $('customer-units-modal')?.classList.remove('open') }
   window.openCustomerUnits=openCustomerUnits;window.closeCustomerUnits=closeCustomerUnits;
-  function rights(){const edit=state.can_edit_targets&&scope==='month';$('save-target').disabled=!edit;document.querySelectorAll('#target-editor-card input,#target-editor-card select,#target-editor-card textarea').forEach(x=>x.disabled=!edit);const t=$('target-type').value;$('target-units').disabled=!edit||t==='LC';$('target-liters').disabled=!edit||t!=='LC';$('target-kg').disabled=!edit||t!=='GRAIN';$('target-units-field').style.opacity=t==='LC'?'.4':'1';$('target-liters-field').style.opacity=t==='LC'?'1':'.4';$('target-kg-field').style.opacity=t==='GRAIN'?'1':'.4';$('target-rights-note').textContent=scope==='year'?'Vue annuelle : les objectifs mensuels sont additionnés. Modifiez les objectifs en revenant au mode Mois.':edit?'Administrateur : vous pouvez créer ou modifier les objectifs du mois.':'Consultation uniquement : seuls les administrateurs peuvent modifier les objectifs.'}
-  function setScope(next){scope=next;$('scope-month').classList.toggle('active',scope==='month');$('scope-year').classList.toggle('active',scope==='year');$('month-period').style.display=scope==='month'?'':'none';$('year-period').style.display=scope==='year'?'':'none';typeFilter='';load()}
-  async function load(){error('');try{state=await api('/api/production/overview?'+periodQuery());state.scope=scope;fillSpecies();rights();renderTargets();renderCustomers()}catch(e){error(e.message)}}
-  async function save(){try{error('');await api('/api/production/targets',{method:'POST',body:JSON.stringify({month:$('prod-month').value,production_type:$('target-type').value,espece_id:Number($('target-species').value),variety_id:Number($('target-variety').value),target_units:Number($('target-units').value||0),target_kg:Number($('target-kg').value||0),target_liters:Number($('target-liters').value||0),note:$('target-note').value})});$('target-note').value='';await load()}catch(e){error(e.message)}}
-  function exportCurrent(format){const tab=document.querySelector('.prod-tab.active')?.dataset.tab||'targets';const q=new URLSearchParams();q.set('scope',scope);if(scope==='year')q.set('year',$('prod-year').value);else q.set('month',$('prod-month').value);q.set('tab',tab);if(tab==='targets'&&typeFilter)q.set('type',typeFilter);if(tab==='customers'){if(customerFilters.customer)q.set('customer',customerFilters.customer);if(customerFilters.species)q.set('species',customerFilters.species);if(customerFilters.variety)q.set('variety',customerFilters.variety)}window.location.href=`/api/production/export.${format}?${q.toString()}`}
-  window.deleteTarget=async id=>{if(!confirm('Supprimer cet objectif mensuel ?'))return;try{await api('/api/production/targets/'+id,{method:'DELETE'});await load()}catch(e){error(e.message)}};
-  document.addEventListener('DOMContentLoaded',()=>{if(typeof requireAdminAuth==='function')requireAdminAuth();$('prod-month').value=monthNow();const y=Number(yearNow());$('prod-year').innerHTML=Array.from({length:8},(_,i)=>y+2-i).map(v=>`<option value="${v}">${v}</option>`).join('');$('prod-year').value=yearNow();document.querySelectorAll('.prod-tab').forEach(b=>b.addEventListener('click',()=>setTab(b.dataset.tab)));$('scope-month').onclick=()=>setScope('month');$('scope-year').onclick=()=>setScope('year');$('prod-refresh').addEventListener('click',load);$('prod-month').addEventListener('change',load);$('prod-year').addEventListener('change',load);$('target-species').addEventListener('change',fillVarieties);const refreshTargetMetricFields=()=>{const t=$('target-type').value,edit=state.can_edit_targets&&scope==='month';$('target-units-field').style.opacity=t==='LC'?'.4':'1';$('target-units').disabled=!edit||t==='LC';$('target-liters-field').style.opacity=t==='LC'?'1':'.4';$('target-liters').disabled=!edit||t!=='LC';$('target-kg-field').style.opacity=t==='GRAIN'?'1':'.4';$('target-kg').disabled=!edit||t!=='GRAIN'};$('target-type').addEventListener('change',refreshTargetMetricFields);refreshTargetMetricFields();$('save-target').addEventListener('click',save);$('customer-filter').onchange=e=>{customerFilters.customer=e.target.value;customerFilters.species='';customerFilters.variety='';renderCustomers()};$('customer-species-filter').onchange=e=>{customerFilters.species=e.target.value;customerFilters.variety='';renderCustomers()};$('customer-variety-filter').onchange=e=>{customerFilters.variety=e.target.value;renderCustomers()};$('export-xlsx').onclick=()=>exportCurrent('xlsx');$('export-pdf').onclick=()=>exportCurrent('pdf');$('customer-units-close').onclick=closeCustomerUnits;$('customer-units-modal').addEventListener('click',e=>{if(e.target===$('customer-units-modal'))closeCustomerUnits()});$('production-items-close').onclick=closeProductionItems;$('production-items-modal').addEventListener('click',e=>{if(e.target===$('production-items-modal'))closeProductionItems()});document.addEventListener('keydown',e=>{if(e.key==='Escape')closeCustomerUnits()});load()});
+  function setScope(next){scope=next;$('scope-month').classList.toggle('active',scope==='month');$('scope-year').classList.toggle('active',scope==='year');$('month-period').style.display=scope==='month'?'':'none';$('year-period').style.display=scope==='year'?'':'none';overviewFilters.type='';overviewFilters.species='';overviewFilters.variety='';load()}
+  async function load(){error('');try{state=await api('/api/production/overview?'+periodQuery());state.scope=scope;fillOverviewFilters();renderTargets();renderCustomers()}catch(e){error(e.message)}}
+  function exportCurrent(format){const tab=document.querySelector('.prod-tab.active')?.dataset.tab||'overview';const q=new URLSearchParams();q.set('scope',scope);if(scope==='year')q.set('year',$('prod-year').value);else q.set('month',$('prod-month').value);q.set('tab',tab);if(tab==='overview'){if(overviewFilters.type)q.set('type',overviewFilters.type);if(overviewFilters.species)q.set('species',overviewFilters.species);if(overviewFilters.variety)q.set('variety',overviewFilters.variety);}if(tab==='customers'){if(customerFilters.customer)q.set('customer',customerFilters.customer);if(customerFilters.species)q.set('species',customerFilters.species);if(customerFilters.variety)q.set('variety',customerFilters.variety)}window.location.href=`/api/production/export.${format}?${q.toString()}`}
+  document.addEventListener('DOMContentLoaded',()=>{if(typeof requireAdminAuth==='function')requireAdminAuth();$('prod-month').value=monthNow();const y=Number(yearNow());$('prod-year').innerHTML=Array.from({length:8},(_,i)=>y+2-i).map(v=>`<option value="${v}">${v}</option>`).join('');$('prod-year').value=yearNow();document.querySelectorAll('.prod-tab').forEach(b=>b.addEventListener('click',()=>setTab(b.dataset.tab)));$('scope-month').onclick=()=>setScope('month');$('scope-year').onclick=()=>setScope('year');$('prod-refresh').addEventListener('click',load);$('prod-month').addEventListener('change',load);$('prod-year').addEventListener('change',load);$('production-filter').addEventListener('change',e=>{overviewFilters.type=e.target.value;renderTargets()});$('overview-species-filter').addEventListener('change',e=>{overviewFilters.species=e.target.value;overviewFilters.variety='';fillOverviewFilters();renderTargets()});$('overview-variety-filter').addEventListener('change',e=>{overviewFilters.variety=e.target.value;renderTargets()});$('customer-filter').onchange=e=>{customerFilters.customer=e.target.value;customerFilters.species='';customerFilters.variety='';renderCustomers()};$('customer-species-filter').onchange=e=>{customerFilters.species=e.target.value;customerFilters.variety='';renderCustomers()};$('customer-variety-filter').onchange=e=>{customerFilters.variety=e.target.value;renderCustomers()};$('export-xlsx').onclick=()=>exportCurrent('xlsx');$('export-pdf').onclick=()=>exportCurrent('pdf');$('customer-units-close').onclick=closeCustomerUnits;$('customer-units-modal').addEventListener('click',e=>{if(e.target===$('customer-units-modal'))closeCustomerUnits()});$('production-items-close').onclick=closeProductionItems;$('production-items-modal').addEventListener('click',e=>{if(e.target===$('production-items-modal'))closeProductionItems()});document.addEventListener('keydown',e=>{if(e.key==='Escape')closeCustomerUnits()});load()});
 })();
 </script>
 </body>

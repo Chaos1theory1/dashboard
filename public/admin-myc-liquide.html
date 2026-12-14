@@ -1613,145 +1613,25 @@ function resetLcPublicBaseUrl(){
 function qrUrl(data){return 'https://api.qrserver.com/v1/create-qr-code/?size=260x260&margin=10&data='+encodeURIComponent(data);}
 function printLcPotLabels(lot,pots){
   if(!lot||!pots||!pots.length)return;
-
-  let safe=(v)=>esc(v);
-  let dateCreation = new Date(lot.j0_date || lot.created_at || Date.now()).toLocaleDateString('fr-FR');
-
-  const html=`<!doctype html>
-<html lang="fr">
-<head>
-<meta charset="utf-8">
-<title>Étiquettes LC</title>
-<style>
-  body{font-family:Arial,sans-serif;margin:0;padding:10px}
-  .sheet{display:flex;flex-wrap:wrap;gap:8px}
-  .label{width:60mm;height:40mm;border:1px dashed #777;border-radius:6px;padding:5mm;box-sizing:border-box;display:grid;grid-template-columns:1fr 24mm;gap:4mm;page-break-inside:avoid;align-items:center}
-  .brand{font-size:13px;font-weight:900;color:#1f7a41;margin-bottom:4mm}
-  .line{font-size:10px;line-height:1.35;margin-bottom:2mm;color:#222}
-  .value{font-weight:900}
-  .qr img{width:24mm;height:24mm}
-  .small{font-size:8px;color:#555;margin-top:2px;text-align:center}
-  @media print{body{padding:0}.label{margin:2mm}}
-
-.qr-scan-visible{
-  background:#fff;
-  border:3px solid #3498db;
-  border-left:10px solid #3498db;
-  border-radius:14px;
-  padding:18px;
-  margin:18px auto 24px;
-  box-shadow:0 10px 28px rgba(0,0,0,.14);
-  max-width:980px;
-}
-.qr-scan-visible h3{
-  margin:0 0 10px;
-  color:#21618c;
-  font-weight:900;
-  font-size:20px;
-}
-.qr-scan-visible p{
-  margin:0 0 12px;
-  color:#333;
-  font-size:14px;
-}
-.qr-scan-row{
-  display:flex;
-  gap:10px;
-  flex-wrap:wrap;
-  align-items:center;
-}
-.qr-scan-row input[type=text]{
-  flex:1;
-  min-width:240px;
-  padding:12px;
-  border:1px solid #bbb;
-  border-radius:10px;
-}
-.qr-scan-big-btn{
-  background:#3498db;
-  color:white;
-  border:none;
-  border-radius:10px;
-  padding:13px 18px;
-  font-weight:900;
-  cursor:pointer;
-}
-.qr-scan-open-btn{
-  background:#2fa35a;
-  color:white;
-  border:none;
-  border-radius:10px;
-  padding:13px 18px;
-  font-weight:900;
-  cursor:pointer;
-}
-.qr-reader-modal{
-  position:fixed;
-  inset:0;
-  background:rgba(0,0,0,.72);
-  z-index:99999;
-  display:none;
-  align-items:center;
-  justify-content:center;
-  padding:18px;
-}
-.qr-reader-card{
-  width:100%;
-  max-width:460px;
-  background:#fff;
-  border-radius:16px;
-  padding:16px;
-}
-.qr-reader-card video{
-  width:100%;
-  border-radius:12px;
-  background:#000;
-}
-.qr-reader-actions{
-  display:flex;
-  gap:10px;
-  margin-top:12px;
-}
-.qr-help{
-  font-size:12px!important;
-  color:#666!important;
-  margin-top:10px!important;
-}
-@media(max-width:767px){
-  .qr-scan-visible{padding:14px;margin:14px 10px 20px}
-  .qr-scan-row{display:block}
-  .qr-scan-row button,.qr-scan-row input[type=text]{width:100%;margin-bottom:8px}
-}
-
-</style>
-</head>
-<body>
-<div class="sheet">
-${pots.map(p=>{
-  let n=String(p.pot_number||'').padStart(2,'0');
-  let potRef=p.code || ('POT-'+n);
-  let qrTarget=`${getLcPublicBaseUrl()}/admin-lc-cycle.html?lc_id=${encodeURIComponent(lot.id)}&pot_id=${encodeURIComponent(p.id)}&from_qr=1`;
-  return `<div class="label">
-    <div class="info">
-      <div class="brand">Mycelium Tech Digital</div>
-      <div class="line">LC Ref : <span class="value">${safe(lot.code||'—')}</span></div>
-      <div class="line">ID P3 utilisé : <span class="value">P3-${safe(lot.source_petri_id||'—')}</span></div>
-      <div class="line">Pot : <span class="value">${safe(potRef)}</span></div>
-      <div class="line">Date création : <span class="value">${safe(dateCreation)}</span></div>
-    </div>
-    <div class="qr"><img src="${qrUrl(qrTarget)}" alt="QR Code"><div class="small">Scanner QR<br>Journal LC</div></div>
-  </div>`;
-}).join('')}
-</div>
-<script>window.onload=function(){setTimeout(function(){window.print();},300)};<\/script>
-</body>
-</html>`;
-
-  const w=window.open('','_blank','width=900,height=700');
+  const safe=(v)=>esc(v);
+  const dateCreation=new Date(lot.j0_date||lot.created_at||Date.now()).toLocaleDateString('fr-FR');
+  const labels=pots.map(p=>{
+    const n=String(p.pot_number||'').padStart(2,'0');
+    const potRef=p.code||('POT-'+n);
+    const qrTarget=`${getLcPublicBaseUrl()}/admin-lc-cycle.html?lc_id=${encodeURIComponent(lot.id)}&pot_id=${encodeURIComponent(p.id)}&from_qr=1`;
+    return `<article class="label"><div class="info"><div class="brand">Mycelium Tech Digital</div><div class="line">LC Ref : <span class="value">${safe(lot.code||'—')}</span></div><div class="line">ID P3 utilisé : <span class="value">P3-${safe(lot.source_petri_id||'—')}</span></div><div class="line">Pot : <span class="value">${safe(potRef)}</span></div><div class="line">Date création : <span class="value">${safe(dateCreation)}</span></div></div><div class="qr"><img src="${qrUrl(qrTarget)}" alt="QR Code"><div class="small">Scanner QR<br>Journal LC</div></div></article>`;
+  }).join('');
+  const html=`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Étiquettes LC</title><style>
+    *{box-sizing:border-box}html,body{margin:0;padding:0}body{font-family:Arial,sans-serif;padding:8mm;background:#fff;color:#222}
+    .sheet{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5mm;align-items:start}
+    .label{width:100%;min-height:52mm;border:1px dashed #777;border-radius:3mm;padding:4mm;display:grid;grid-template-columns:minmax(0,1fr) 24mm;gap:4mm;align-items:center;break-inside:avoid;page-break-inside:avoid;overflow:hidden}
+    .info{min-width:0}.brand{font-size:12px;font-weight:900;color:#1f7a41;margin-bottom:3mm}.line{font-size:9px;line-height:1.3;margin-bottom:1.8mm;overflow-wrap:anywhere}.value{font-weight:900}.qr{text-align:center;align-self:center}.qr img{display:block;width:24mm;height:24mm;object-fit:contain;margin:0 auto}.small{font-size:7px;color:#555;margin-top:1.5mm;line-height:1.2}
+    @page{size:A4 portrait;margin:8mm}@media print{body{padding:0}.sheet{gap:4mm}.label{break-inside:avoid;page-break-inside:avoid}}
+    @media screen and (max-width:700px){.sheet{grid-template-columns:1fr}}
+  </style></head><body><div class="sheet">${labels}</div><script>window.onload=function(){var imgs=[].slice.call(document.images);Promise.all(imgs.map(function(img){return img.complete?Promise.resolve():new Promise(function(r){img.onload=img.onerror=r})})).then(function(){setTimeout(function(){window.print()},150)})};<\/script></body></html>`;
+  const w=window.open('','_blank','width=1000,height=800');
   if(!w){alert('Autorise les popups pour imprimer automatiquement les étiquettes.');return;}
-  w.document.open();
-  w.document.write(html);
-  w.document.close();
+  w.document.open();w.document.write(html);w.document.close();
 }
 
 async function createLcLot(){
