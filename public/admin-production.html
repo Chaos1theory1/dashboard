@@ -172,8 +172,17 @@
         actual=`<div class="prod-breakdown">${lines}<div class="prod-breakdown-total">Total : ${au} sacs/pots · ${num(ak)} kg</div></div>`;
       }else if(r.production_type==='LC') actual=`<strong>${num(al)} L</strong><span class="prod-secondary">${au} pot${au>1?'s':''}</span>`;
       else actual=`${au} unité${au>1?'s':''}`;
-      return `<tr><td><span class="prod-badge ${r.production_type.toLowerCase()}">${esc(typeLabel(r.production_type))}</span></td><td>${esc(r.espece)}</td><td class="prod-variety">${esc(r.variety)}</td><td>${actual}</td><td><button type="button" class="prod-item-action" onclick="window.openProductionItems('${r.production_type}',${Number(r.espece_id||0)},${Number(r.variety_id||0)},${JSON.stringify(String(r.espece||''))},${JSON.stringify(String(r.variety||''))})">Voir ${r.production_type==='PETRI'?'les boîtes':r.production_type==='LC'?'les pots':'les sacs/pots'}</button></td></tr>`;
+      return `<tr><td><span class="prod-badge ${r.production_type.toLowerCase()}">${esc(typeLabel(r.production_type))}</span></td><td>${esc(r.espece)}</td><td class="prod-variety">${esc(r.variety)}</td><td>${actual}</td><td><button type="button" class="prod-item-action js-production-items" data-type="${esc(r.production_type)}" data-espece-id="${Number(r.espece_id||0)}" data-variety-id="${Number(r.variety_id||0)}" data-espece="${esc(r.espece||'')}" data-variety="${esc(r.variety||'')}">Voir ${r.production_type==='PETRI'?'les boîtes':r.production_type==='LC'?'les pots':'les sacs/pots'}</button></td></tr>`;
     }).join(''):`<tr><td colspan="5" class="prod-empty">Aucune production avec ces filtres ${scope==='year'?'pour cette année':'pour ce mois'}.</td></tr>`;
+    document.querySelectorAll('#targets-body .js-production-items').forEach(btn=>{
+      btn.addEventListener('click',()=>openProductionItems(
+        btn.dataset.type || '',
+        Number(btn.dataset.especeId || 0),
+        Number(btn.dataset.varietyId || 0),
+        btn.dataset.espece || '',
+        btn.dataset.variety || ''
+      ));
+    });
   }
   function unique(vals){return [...new Set(vals.filter(Boolean))].sort((a,b)=>String(a).localeCompare(String(b),'fr'))}
   function fillCustomerFilters(){
