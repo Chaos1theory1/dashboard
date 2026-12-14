@@ -1258,6 +1258,33 @@ app.get('/api/production/overview', async (req, res) => {
 });
 
 
+
+// Detailed production items behind a Production summary row.
+app.get('/api/production/items', async (req,res)=>{
+  try{
+    await ensureSpeciesVarietySchema();
+    const period=productionPeriodBounds({scope:req.query.scope||'month',month:req.query.month||new Date().toISOString().slice(0,7),year:req.query.year||String(new Date().getFullYear())});
+    const type=String(req.query.type||'').trim().toUpperCase();
+    const especeId=Number(req.query.espece_id||0);
+    const varietyId=Number(req.query.variety_id||0);
+    if(!['PETRI','LC','GRAIN'].includes(type))return res.status(400).json({error:'Type de production invalide.'});
+    if(!especeId)return res.status(400).json({error:'Espèce obligatoire.'});
+    const params=[period.start,period.end,especeId];
+    let varietySql='';
+    if(varietyId){params.push(varietyId);varietySql=` AND i.variety_id=$${params.length}`;}
+    let q;
+    if(type==='PETRI'){
+      q=`SELECT p.id,p.isolement_id,i.code AS iso_code,('P'||COALESCE(p.phase::text,'?')||'-'||p.id::text) AS code,p.phase,p.status,p.created_at,COALESCE(e.nom_scientifique,NULLIF(trim(i.cycle_type::text),''),'Espèce non renseignée') AS espece,COALESCE(v.nom,CASE WHEN position(' - ' in COALESCE(i.champignon,''))>0 THEN split_part(i.champignon,' - ',2) ELSE NULLIF(trim(i.champignon),'') END,'Variété non renseignée') AS variety FROM iso_petris p JOIN isolements i ON i.id=p.isolement_id LEFT JOIN especes e ON e.id_espece=i.espece_id LEFT JOIN espece_varietes v ON v.id=i.variety_id WHERE p.deleted_at IS NULL AND (p.created_at AT TIME ZONE 'Europe/Berlin')::date >= $1::date AND (p.created_at AT TIME ZONE 'Europe/Berlin')::date < $2::date AND i.espece_id=$3${varietySql} ORDER BY p.created_at,p.id`;
+    }else if(type==='LC'){
+      q=`SELECT p.id,p.lc_lot_id,l.code AS lot_code,p.code,p.status,p.volume_ml,p.created_at,COALESCE(e.nom_scientifique,NULLIF(trim(i.cycle_type::text),''),'Espèce non renseignée') AS espece,COALESCE(v.nom,CASE WHEN position(' - ' in COALESCE(i.champignon,''))>0 THEN split_part(i.champignon,' - ',2) ELSE NULLIF(trim(i.champignon),'') END,'Variété non renseignée') AS variety FROM lc_pots p JOIN lc_lots l ON l.id=p.lc_lot_id JOIN isolements i ON i.id=COALESCE(l.parent_iso_id,l.isolation_id) LEFT JOIN especes e ON e.id_espece=i.espece_id LEFT JOIN espece_varietes v ON v.id=i.variety_id WHERE p.deleted_at IS NULL AND p.created_at::date >= $1::date AND p.created_at::date < $2::date AND i.espece_id=$3${varietySql} ORDER BY p.created_at,p.id`;
+    }else{
+      q=`SELECT u.id,u.code,u.container_type,u.capacity_final_kg,u.statut,u.inoculated_at,u.created_at,COALESCE(e.nom_scientifique,NULLIF(trim(i.cycle_type::text),''),'Espèce non renseignée') AS espece,COALESCE(v.nom,CASE WHEN position(' - ' in COALESCE(i.champignon,''))>0 THEN split_part(i.champignon,' - ',2) ELSE NULLIF(trim(i.champignon),'') END,'Variété non renseignée') AS variety FROM myc_grain_units u JOIN myc_grain_batches b ON b.id=u.batch_id JOIN isolements i ON i.id=b.parent_iso_id LEFT JOIN especes e ON e.id_espece=i.espece_id LEFT JOIN espece_varietes v ON v.id=i.variety_id WHERE u.inoculated_at IS NOT NULL AND (u.inoculated_at AT TIME ZONE 'Europe/Berlin')::date >= $1::date AND (u.inoculated_at AT TIME ZONE 'Europe/Berlin')::date < $2::date AND UPPER(COALESCE(u.statut,'')) <> 'SUPPRIME' AND i.espece_id=$3${varietySql} ORDER BY u.inoculated_at,u.code`;
+    }
+    const rows=await realPool.query(q,params);
+    res.json({type,period:period.label,rows:rows.rows});
+  }catch(e){console.error('GET /api/production/items',e);res.status(e.status||500).json({error:e.message});}
+});
+
 app.get('/api/production/customer-units', async (req,res)=>{
   try{
     const period=productionPeriodBounds({scope:req.query.scope||'month',month:req.query.month||new Date().toISOString().slice(0,7),year:req.query.year||String(new Date().getFullYear())});
@@ -6535,7 +6562,8 @@ app.get('/api/grain-units', async (req, res) => {
              last_j.propagation_pct AS last_propagation_pct,
              last_j.score20 AS last_score20,
              last_j.conclusion AS last_conclusion,
-             last_j.treated_at AS last_treated_at
+             last_j.treated_at AS last_treated_at,
+             (SELECT MIN(jc.day_index) FROM myc_grain_journal jc WHERE jc.grain_unit_id=u.id AND (UPPER(COALESCE(jc.contamination_level,''))='CONFIRMEE' OR UPPER(COALESCE(jc.conclusion,''))='CONTAMINE')) AS contamination_day_index
       FROM myc_grain_units u
       JOIN myc_grain_batches b ON b.id=u.batch_id
       LEFT JOIN isolements i ON i.id = b.parent_iso_id
@@ -6601,7 +6629,8 @@ app.get('/api/grain-units/:id/summary', async (req, res) => {
               THEN 'P3-' || COALESCE(u.source_petri_id, b.source_petri_id, ll.source_petri_id)::text
             ELSE NULL
           END
-        ) AS resolved_p3_code
+        ) AS resolved_p3_code,
+        (SELECT MIN(jc.day_index) FROM myc_grain_journal jc WHERE jc.grain_unit_id=u.id AND (UPPER(COALESCE(jc.contamination_level,''))='CONFIRMEE' OR UPPER(COALESCE(jc.conclusion,''))='CONTAMINE')) AS contamination_day_index
       FROM myc_grain_units u
       JOIN myc_grain_batches b ON b.id = u.batch_id
       LEFT JOIN isolements i ON i.id = b.parent_iso_id
@@ -6663,6 +6692,34 @@ app.get('/api/grain-units/:id/summary', async (req, res) => {
 // POST /api/grain-units/:id/sold
 // Marks a ready OR stored grain pot/bag as sold. Sold units remain in PostgreSQL
 // for traceability but are excluded from the default active grain-unit list.
+
+// Bulk Grain actions used by the history multi-selection toolbar.
+app.post('/api/grain-units/bulk-status', async (req,res)=>{
+  const ids=[...new Set((Array.isArray(req.body?.ids)?req.body.ids:[]).map(Number).filter(Number.isFinite).filter(x=>x>0))];
+  const action=String(req.body?.action||'').trim().toUpperCase();
+  if(!ids.length)return res.status(400).json({error:'Aucun pot/sac sélectionné.'});
+  if(!['READY','SOLD'].includes(action))return res.status(400).json({error:'Action bulk invalide.'});
+  const client=await realPool.connect();
+  try{
+    await client.query('BEGIN');
+    const found=await client.query(`SELECT id,code,statut,inoculated_at FROM myc_grain_units WHERE id=ANY($1::bigint[]) FOR UPDATE`,[ids]);
+    if(found.rows.length!==ids.length){await client.query('ROLLBACK');return res.status(404).json({error:'Un ou plusieurs pots/sacs sont introuvables.'});}
+    if(action==='READY'){
+      const invalid=found.rows.filter(r=>!r.inoculated_at || ['CONTAMINE','VENDU','SUPPRIME'].includes(String(r.statut||'').trim().toUpperCase()));
+      if(invalid.length){await client.query('ROLLBACK');return res.status(409).json({error:`Impossible de marquer Prêt : ${invalid.map(x=>x.code).join(', ')}`});}
+      await client.query(`UPDATE myc_grain_units SET statut='PRET',updated_at=now() WHERE id=ANY($1::bigint[])`,[ids]);
+    }else{
+      const invalid=found.rows.filter(r=>!['PRET','STOCK'].includes(String(r.statut||'').trim().toUpperCase()));
+      if(invalid.length){await client.query('ROLLBACK');return res.status(409).json({error:`Pour Vendu, tous les sacs/pots doivent être Prêt ou Stocké : ${invalid.map(x=>x.code).join(', ')}`});}
+      await client.query(`UPDATE myc_grain_units SET statut='VENDU',sold_at=now(),sold_by=$2,updated_at=now() WHERE id=ANY($1::bigint[])`,[ids,req.adminSession?.username||'Admin']);
+    }
+    await client.query('COMMIT');
+    for(const row of found.rows){await recordProductionActivity(req,{module:'grain',actionType:'modified',itemId:row.id,itemLabel:row.code,details:{action:action==='READY'?'bulk_ready':'bulk_sold',previous_status:row.statut,new_status:action==='READY'?'PRET':'VENDU'}});}
+    res.json({success:true,updated:ids.length,action});
+  }catch(e){try{await client.query('ROLLBACK')}catch(_){ }console.error('POST /api/grain-units/bulk-status',e);res.status(500).json({error:e.message});}
+  finally{client.release();}
+});
+
 app.post('/api/grain-units/:id/sold', async (req, res) => {
   try {
     await ensureGrainWorkflowSchema();
@@ -7100,11 +7157,13 @@ app.post('/api/grain-units/:id/journal', async (req, res) => {
     const unitQ = await client.query(`
       SELECT u.*,
              (u.inoculated_at AT TIME ZONE 'Africa/Tunis')::date AS inoculation_date,
-             GREATEST(
-               0,
-               (now() AT TIME ZONE 'Africa/Tunis')::date -
-               (u.inoculated_at AT TIME ZONE 'Africa/Tunis')::date
-             )::int AS current_day
+             CASE
+               WHEN UPPER(COALESCE(u.statut,''))='CONTAMINE' THEN COALESCE(
+                 (SELECT MIN(jc.day_index) FROM myc_grain_journal jc WHERE jc.grain_unit_id=u.id AND (UPPER(COALESCE(jc.contamination_level,''))='CONFIRMEE' OR UPPER(COALESCE(jc.conclusion,''))='CONTAMINE')),
+                 GREATEST(0,(now() AT TIME ZONE 'Africa/Tunis')::date-(u.inoculated_at AT TIME ZONE 'Africa/Tunis')::date)::int
+               )
+               ELSE GREATEST(0,(now() AT TIME ZONE 'Africa/Tunis')::date-(u.inoculated_at AT TIME ZONE 'Africa/Tunis')::date)::int
+             END AS current_day
       FROM myc_grain_units u
       WHERE u.id=$1
       LIMIT 1

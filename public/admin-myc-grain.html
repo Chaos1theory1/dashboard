@@ -49,6 +49,8 @@
     .protocol-card{background:#fff;border:1px solid #e5e5e5;border-left:5px solid var(--purple);border-radius:12px;padding:14px;margin-bottom:12px}.protocol-card h5{font-size:15px;font-weight:900;color:#4b2b83;margin:0 0 8px}.protocol-card p{font-size:13px;margin:0 0 8px;color:#555}.loading{text-align:center;padding:35px;color:#777;font-weight:800}
     @media(max-width:991.98px){.admin-userbar{margin:10px 0 0 0;justify-content:center}}@media(max-width:767.98px){.admin-card{padding:16px}.admin-menu-bar a{display:inline-block;margin:6px}.btn-row{display:block}.btn-row .btn-action,.btn-row .btn-main{width:100%;margin-bottom:8px}.images-grid{grid-template-columns:1fr}.choice-row{display:block}.choice-card{width:100%;margin-bottom:8px}}
   
+    .grain-bulk-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px;padding:10px 12px;border:1px solid #dce7df;border-radius:10px;background:#f7fbf8}.grain-bulk-bar strong{color:var(--green-dark)}.grain-bulk-check{width:18px!important;height:18px!important;margin:0!important}.grain-bulk-btn{border:0;border-radius:8px;padding:8px 10px;font-size:11px;font-weight:900;cursor:pointer}.grain-bulk-btn:disabled{opacity:.45;cursor:not-allowed}.grain-bulk-print{background:#0d6efd;color:#fff}.grain-bulk-ready{background:#2fa35a;color:#fff}.grain-bulk-sold{background:#8a5a18;color:#fff}.grain-select-cell{width:34px;text-align:center!important}
+
     /* === HISTORIQUE GRAIN COMPACT === */
     .grain-history-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 14px}
     .grain-history-search{position:relative;flex:1 1 340px;max-width:500px}
@@ -411,8 +413,10 @@
               <div class="grain-history-chips" id="grain-history-chips"></div>
               <div class="grain-history-pagesize"><span>Lignes</span><select id="grain-history-page-size" onchange="changeGrainHistoryPageSize(this.value)"><option value="25" selected>25</option><option value="50">50</option><option value="100">100</option></select></div>
             </div>
-            <div class="table-responsive grain-history-wrap" id="grain-history-scroll"><table class="lots-table grain-history-table"><colgroup><col style="width:23%"><col style="width:14%"><col style="width:23%"><col style="width:12%"><col style="width:7%"><col style="width:8%"><col style="width:10%"><col style="width:3%"></colgroup><thead>
+            <div class="grain-bulk-bar" id="grain-bulk-bar"><input class="grain-bulk-check" type="checkbox" id="grain-select-page" onchange="toggleSelectVisibleGrain(this.checked)"><label for="grain-select-page" style="margin:0!important;font-size:11px!important">Sélectionner la page</label><strong id="grain-selected-count">0 sélectionné</strong><button type="button" class="grain-bulk-btn grain-bulk-print" id="grain-bulk-print" onclick="bulkPrintSelectedGrain()" disabled>🏷️ Imprimer étiquettes</button><button type="button" class="grain-bulk-btn grain-bulk-ready" id="grain-bulk-ready" onclick="bulkMarkSelectedReady()" disabled>✅ Marquer Prêt</button><button type="button" class="grain-bulk-btn grain-bulk-sold" id="grain-bulk-sold" onclick="bulkMarkSelectedSold()" disabled>💶 Marquer Vendu</button></div>
+            <div class="table-responsive grain-history-wrap" id="grain-history-scroll"><table class="lots-table grain-history-table"><colgroup><col style="width:3%"><col style="width:21%"><col style="width:14%"><col style="width:23%"><col style="width:12%"><col style="width:7%"><col style="width:8%"><col style="width:10%"><col style="width:3%"></colgroup><thead>
               <tr>
+                <th class="grain-select-cell"></th>
                 <th>Lot</th>
                 <th>
                   <details class="grain-header-filter" id="grain-date-menu" onclick="event.stopPropagation()">
@@ -454,7 +458,7 @@
                 </th>
                 <th></th>
               </tr>
-            </thead><tbody id="units-table-body"><tr><td colspan="8" class="text-center">Chargement...</td></tr></tbody></table></div>
+            </thead><tbody id="units-table-body"><tr><td colspan="9" class="text-center">Chargement...</td></tr></tbody></table></div>
             <div class="grain-history-pagination" id="grain-history-pagination">
               <div class="grain-history-pagination-info" id="grain-history-count">0 lot</div>
               <div class="grain-history-pagination-nav"><button type="button" class="btn-main btn-grey" id="grain-history-prev" onclick="changeGrainHistoryPage(-1)">← Précédent</button><span class="grain-history-page-status" id="grain-history-page-status">Page 1 / 1</span><button type="button" class="btn-main btn-green" id="grain-history-next" onclick="changeGrainHistoryPage(1)">Suivant →</button></div>
@@ -551,6 +555,7 @@
     let grainHistoryDateSort = 'desc';
     let grainHistoryPage = 1;
     let grainHistoryPageSize = 25;
+    const selectedGrainUnitIds = new Set();
 
     const $ = (id) => document.getElementById(id);
     function esc(v){return String(v ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));}
@@ -676,6 +681,7 @@
       if(!raw)return null;
       const start=new Date(raw);
       if(Number.isNaN(start.getTime()))return null;
+      if(canonicalGrainStatus(u?.statut)==='CONTAMINE' && u?.contamination_day_index!=null && Number.isFinite(Number(u.contamination_day_index))) return Math.max(0,Number(u.contamination_day_index));
       const now=new Date();
       const startDay=new Date(start.getFullYear(),start.getMonth(),start.getDate());
       const todayDay=new Date(now.getFullYear(),now.getMonth(),now.getDate());
@@ -1176,6 +1182,19 @@ Le pot/sac sera retiré de la liste active, mais restera conservé dans la base 
         .filter(u=>!q||grainHistorySearchText(u).includes(q))
         .sort((a,b)=>dir*(new Date(semisGroupDate(a)||a.created_at||0)-new Date(semisGroupDate(b)||b.created_at||0))||dir*(Number(a.id)-Number(b.id)));
     }
+    function updateGrainBulkUi(){
+      const count=selectedGrainUnitIds.size;const el=$('grain-selected-count');if(el)el.textContent=`${count} sélectionné${count>1?'s':''}`;
+      ['grain-bulk-print','grain-bulk-ready','grain-bulk-sold'].forEach(id=>{if($(id))$(id).disabled=count===0});
+      const pageBox=$('grain-select-page');if(pageBox){const visible=[...document.querySelectorAll('.grain-unit-select')];pageBox.checked=!!visible.length&&visible.every(x=>x.checked);pageBox.indeterminate=visible.some(x=>x.checked)&&!pageBox.checked;}
+    }
+    window.toggleGrainUnitSelection=function(id,checked){id=Number(id);if(checked)selectedGrainUnitIds.add(id);else selectedGrainUnitIds.delete(id);updateGrainBulkUi();};
+    window.toggleSelectVisibleGrain=function(checked){document.querySelectorAll('.grain-unit-select').forEach(cb=>{cb.checked=checked;const id=Number(cb.dataset.id);if(checked)selectedGrainUnitIds.add(id);else selectedGrainUnitIds.delete(id)});updateGrainBulkUi();};
+    function selectedGrainUnits(){return units.filter(u=>selectedGrainUnitIds.has(Number(u.id)));}
+    window.bulkPrintSelectedGrain=function(){const list=selectedGrainUnits();if(!list.length)return alert('Sélectionne au moins un sac/pot.');printGrainUnitLabels(list);};
+    async function bulkStatus(action){const list=selectedGrainUnits();if(!list.length)return alert('Sélectionne au moins un sac/pot.');const label=action==='READY'?'Prêt':'Vendu';if(!confirm(`Marquer ${list.length} sac(s)/pot(s) comme ${label} ?`))return;try{await postJSON('/api/grain-units/bulk-status',{ids:list.map(x=>Number(x.id)),action});selectedGrainUnitIds.clear();await loadAll(false);renderUnits();updateGrainBulkUi();alert(`✅ ${list.length} sac(s)/pot(s) mis à jour.`);}catch(e){alert('❌ '+apiErrorMessage(e));}}
+    window.bulkMarkSelectedReady=()=>bulkStatus('READY');
+    window.bulkMarkSelectedSold=()=>bulkStatus('SOLD');
+
     function renderUnits(){
       const body=$('units-table-body');
       syncGrainStatusFilterOptions();
@@ -1212,6 +1231,7 @@ Le pot/sac sera retiré de la liste active, mais restera conservé dans la base 
           const deleteAction=['admin','operator'].includes(String(window.currentAdminRole||'').toLowerCase())
             ?`<button type="button" class="danger" onclick="event.stopPropagation();deleteGrainUnit(${id});this.closest('details').removeAttribute('open')">🗑️ Supprimer</button>`:'';
           return `<tr class="grain-unit-row-line">
+            <td class="grain-select-cell"><input class="grain-bulk-check grain-unit-select" type="checkbox" data-id="${id}" ${selectedGrainUnitIds.has(id)?'checked':''} onchange="toggleGrainUnitSelection(${id},this.checked)" onclick="event.stopPropagation()"></td>
             <td><button type="button" class="grain-history-toggle" id="grain-history-toggle-${id}" onclick="toggleGrainUnitDetails(${id})">+</button><span class="grain-unit-code" title="${esc(u.code)}">${esc(u.code)}</span><div class="grain-small" style="padding-left:30px">${esc(u.container_type||'—')} n°${esc(u.unit_number||'—')}</div></td>
             <td>${esc(fmtDateTime(semisGroupDate(u)))}</td>
             <td>${sourceMyceliumCompactHtml(u)}</td>
@@ -1221,7 +1241,7 @@ Le pot/sac sera retiré de la liste active, mais restera conservé dans la base 
             <td>${statusBadge(u.statut)}</td>
             <td style="overflow:visible"><details class="grain-actions-menu" onclick="event.stopPropagation()"><summary aria-label="Actions">⋯</summary><div class="grain-actions-popover"><button type="button" onclick="openJournalForUnit(${id});this.closest('details').removeAttribute('open')">📒 Journal</button>${summaryAction}${stockAction}<button type="button" onclick="printGrainUnitLabelsById(${id});this.closest('details').removeAttribute('open')">🏷️ Étiquette</button>${soldAction}${deleteAction}</div></details></td>
           </tr>
-          <tr class="grain-history-detail-row" id="grain-history-detail-${id}"><td colspan="8"><div class="grain-history-detail-grid">
+          <tr class="grain-history-detail-row" id="grain-history-detail-${id}"><td colspan="9"><div class="grain-history-detail-grid">
             <div class="grain-history-detail-item"><div class="grain-history-detail-label">Lot complet</div><div class="grain-history-detail-value">${esc(u.code)}</div></div>
             <div class="grain-history-detail-item"><div class="grain-history-detail-label">Source mycélium</div><div class="grain-history-detail-value">${sourceMyceliumHtml(u)}</div></div>
             <div class="grain-history-detail-item"><div class="grain-history-detail-label">Contenant / capacité</div><div class="grain-history-detail-value">${esc(u.container_type||'—')} n°${esc(u.unit_number||'—')} · ${esc(capKg(u.capacity_final_kg))}</div></div>
@@ -1234,6 +1254,7 @@ Le pot/sac sera retiré de la liste active, mais restera conservé dans la base 
         }).join('');
       }
 
+      updateGrainBulkUi();
       const count=$('grain-history-count');
       const status=$('grain-history-page-status');
       const prev=$('grain-history-prev');
