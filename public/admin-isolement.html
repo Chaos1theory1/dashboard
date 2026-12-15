@@ -2277,6 +2277,17 @@
       }
 
 
+      function extractPetriLabelVariety(champignon) {
+        const raw=String(champignon||'').trim();
+        if(!raw) return '—';
+        const parts=raw.split(/\s+[\-–—]\s+/).map(x=>x.trim()).filter(Boolean);
+        return parts.length>1 ? parts[parts.length-1] : raw;
+      }
+      function petriLabelBio(petri) {
+        const iso = (selectedIso && Number(selectedIso.id)===Number(petri?.isolement_id||selectedIsoId)) ? selectedIso : selectedIso;
+        return { espece: petri?.espece || iso?.espece || '—', champignon: petri?.champignon || iso?.champignon || '—' };
+      }
+
       function printPetriLabel(petri) {
         const safe = (v) => String(v ?? '').replace(/[&<>"]/g, function(c) {
           return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]);
@@ -2331,6 +2342,7 @@
         }
 
         const dateMiseCulture = formatJ0TableEtEtiquette(petri.j0);
+        const bio = petriLabelBio(petri);
 
         const lignes = [];
         if (codeP1 !== '—') lignes.push(`<div class="line"><strong>P1 :</strong> ${safe(codeP1)}</div>`);
@@ -2350,19 +2362,19 @@
 <meta charset="utf-8">
 <title>Étiquette ${safe(codeActuel)}</title>
 <style>
-  body{font-family:Arial,sans-serif;margin:0;padding:0;}
-  .label{width:60mm;height:40mm;padding:5mm;box-sizing:border-box;border:1px dashed #777;page-break-after:always;} .qrbox{text-align:center;margin-top:1mm;} .qrbox svg{width:18mm;height:18mm;} .qrtext{text-align:center;font-size:9px;word-break:break-all;} .qrbox{text-align:center;margin-top:1mm;} .qrbox svg{width:18mm;height:18mm;} .qrtext{text-align:center;font-size:9px;word-break:break-all;}
-  .brand{font-size:12px;font-weight:900;margin-bottom:6px;}
-  .line{font-size:11px;line-height:1.55;}
+  *{box-sizing:border-box}html,body{margin:0;padding:0}body{font-family:Arial,sans-serif;padding:8mm;background:#fff;color:#222;}
+  .label{width:100%;max-width:92mm;min-height:60mm;margin:0 auto;padding:4mm;border:1px dashed #777;border-radius:3mm;display:grid;grid-template-columns:minmax(0,1fr) 24mm;grid-template-areas:'info qr';gap:4mm;align-items:center;overflow:hidden;break-inside:avoid;page-break-inside:avoid;}
+  .brand,.line{grid-column:1}.brand{font-size:12px;font-weight:900;color:#1f7a41;margin-bottom:2mm}.line{font-size:8.5px;line-height:1.25;margin-bottom:1.2mm;overflow-wrap:anywhere}.bio{background:#eef8f1;border-left:3px solid #2fa35a;padding:1mm;border-radius:2mm}.qrbox{grid-column:2;grid-row:1 / span 20;text-align:center;align-self:center}.qrbox svg{width:24mm;height:24mm;display:block;margin:0 auto}.qrtext{grid-column:2;font-size:7px;text-align:center;overflow-wrap:anywhere}.value{font-weight:900}@page{size:A4 portrait;margin:8mm}@media print{body{padding:0}.label{break-inside:avoid;page-break-inside:avoid}}
 </style>
 </head>
 <body>
   <div class="label">
     <div class="brand">Mycelium Tech Digital</div>
     ${lignes.join('\n    ')}
+    <div class="line bio"><strong>Espèce :</strong> ${safe(bio.espece)}</div>
+    <div class="line bio"><strong>Variété :</strong> ${safe(extractPetriLabelVariety(bio.champignon))}</div>
     <div class="line"><strong>Date mise en culture :</strong> ${safe(dateMiseCulture)}</div>
-    <div class="qrbox">${qrSvgFromText(codeActuel)}</div>
-    <div class="line qrtext">${safe(codeActuel)}</div>
+    <div class="qrbox">${qrSvgFromText(codeActuel)}<div class="qrtext">${safe(codeActuel)}</div></div>
   </div>
 <script>
   window.onload = function(){ setTimeout(function(){ window.print(); }, 250); };
@@ -2428,13 +2440,15 @@
             ? formatJ0TableEtEtiquette(p.j0)
             : String(p.j0 || '').slice(0, 10);
 
+          const bio = petriLabelBio(p);
           return `
   <div class="label">
-    <div class="brand">Mycelium Tech Digital</div>
+    <div class="info"><div class="brand">Mycelium Tech Digital</div>
     ${buildLineage(p)}
-    <div class="line"><strong>Date mise en culture :</strong> ${safe(dateCulture)}</div>
-    <div class="qrbox">${qrSvgFromText(makeCode(p))}</div>
-    <div class="line qrtext">${safe(makeCode(p))}</div>
+    <div class="line bio"><strong>Espèce :</strong> ${safe(bio.espece)}</div>
+    <div class="line bio"><strong>Variété :</strong> ${safe(extractPetriLabelVariety(bio.champignon))}</div>
+    <div class="line"><strong>Date mise en culture :</strong> ${safe(dateCulture)}</div></div>
+    <div class="qrbox">${qrSvgFromText(makeCode(p))}<div class="qrtext">${safe(makeCode(p))}</div></div>
   </div>`;
         }).join("\\n");
 
@@ -2451,15 +2465,12 @@
 <meta charset="utf-8">
 <title>Étiquettes boîtes</title>
 <style>
-  body{font-family:Arial,sans-serif;margin:0;padding:0;}
-  .label{width:60mm;height:40mm;padding:5mm;box-sizing:border-box;border:1px dashed #777;page-break-after:always;}
-  .brand{font-size:12px;font-weight:900;margin-bottom:6px;}
-  .line{font-size:11px;line-height:1.55;}
+  *{box-sizing:border-box}html,body{margin:0;padding:0}body{font-family:Arial,sans-serif;padding:8mm;background:#fff;color:#222}.sheet{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5mm;align-items:start}.label{width:100%;min-height:60mm;padding:4mm;border:1px dashed #777;border-radius:3mm;display:grid;grid-template-columns:minmax(0,1fr) 24mm;gap:4mm;align-items:center;overflow:hidden;break-inside:avoid;page-break-inside:avoid}.info{min-width:0}.brand{font-size:12px;font-weight:900;color:#1f7a41;margin-bottom:2mm}.line{font-size:8.5px;line-height:1.25;margin-bottom:1.2mm;overflow-wrap:anywhere}.bio{background:#eef8f1;border-left:3px solid #2fa35a;padding:1mm;border-radius:2mm}.qrbox{text-align:center;align-self:center}.qrbox svg{width:24mm;height:24mm;display:block;margin:0 auto}.qrtext{font-size:7px;text-align:center;overflow-wrap:anywhere;margin-top:1mm}@page{size:A4 portrait;margin:8mm}@media print{body{padding:0}.sheet{gap:4mm}.label{break-inside:avoid;page-break-inside:avoid}}
 </style>
 </head>
-<body>
+<body><div class="sheet">
 ${labels}
-<script>
+</div><script>
   window.onload = function(){ setTimeout(function(){ window.print(); }, 250); };
 <\/script>
 </body>
