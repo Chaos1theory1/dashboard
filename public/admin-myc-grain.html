@@ -321,6 +321,9 @@
             <select class="admin-input" id="main-lc-select" style="display:none;"><option value="">Chargement des LC validées...</option></select>
             <div id="valid-lc-container" class="loading">Chargement...</div>
             <div id="selected-lc-banner" class="selected-lc-banner"></div>
+            <div class="section-title-small">Grain prêt issu de la sélection</div>
+            <div id="ready-grain-container" class="unit-grid"></div>
+            <div id="selected-ready-grain-banner" class="selected-lc-banner"></div>
             <div class="btn-row" style="margin-top:14px;">
               <button type="button" class="btn-action btn-green requires-isolation" id="btn-show-create">➕ Créer pot/sac grain</button>
               <button type="button" class="btn-action btn-blue requires-p3" id="btn-show-seed">💉 Semencement</button>
@@ -433,7 +436,7 @@
             </div>
             <div class="grain-lots-toolbar">
               <div><label class="admin-label" for="grain-lots-search">Rechercher un lot ou un sac/pot</label><input id="grain-lots-search" type="search" placeholder="Ex : GRN-2026... ou SAC-005" oninput="renderGrainLotsManager()"></div>
-              <div><label class="admin-label" for="grain-lots-iso-filter">Isolation</label><select id="grain-lots-iso-filter" onchange="renderGrainLotsManager()"><option value="">Toutes les isolations</option></select></div>
+              <div><label class="admin-label" for="grain-lots-iso-filter">Isolation</label><select id="grain-lots-iso-filter" onchange="selectIsolationFromLotsFilter(this.value)"><option value="">Toutes les isolations</option></select></div>
             </div>
             <div class="section-title-small">Source d’inoculation</div>
             <div class="grain-lots-source-tabs" id="grain-lots-source-tabs">
@@ -598,7 +601,7 @@
   (function(){
     const API_BASE = window.location.origin;
     let validLcs = [], validP3s = [], batches = [], units = [], protocols = {growth_speed:[],lc_same_isolation:[],needs_growth_protocol:false,needs_lc_protocol:false};
-    let selectedIsolationId = 0, selectedP3Id = 0;
+    let selectedIsolationId = 0, selectedP3Id = 0, selectedReadyGrainSourceId = 0;
     let currentPanel = '', selectedJournalUnit = null, journalEntries = [], selectedDay = 0, pendingPhotoUrl = '';
     let grainBatchPage = 1;
     const GRAIN_BATCH_PAGE_SIZE = 10;
@@ -699,23 +702,42 @@
     function grainLotIsoCode(b){return String(b?.parent_iso_code||batchUnits(b)[0]?.parent_iso_code||'—');}
     function syncGrainLotsIsolationFilter(){
       const el=$('grain-lots-iso-filter');if(!el)return;
-      const old=String(el.value||selectedIsolation()||'');
-      const seen=new Map();
-      batches.forEach(b=>{const id=grainLotIsoId(b);if(id&&!seen.has(id))seen.set(id,grainLotIsoCode(b));});
-      el.innerHTML='<option value="">Toutes les isolations</option>'+[...seen.entries()].sort((a,b)=>String(a[1]).localeCompare(String(b[1]))).map(([id,code])=>`<option value="${id}">${esc(code)}</option>`).join('');
-      if(old&&seen.has(Number(old)))el.value=old;
+      const list=buildIsolationList();
+      el.innerHTML='<option value="">Toutes les isolations</option>'+list.map(iso=>`<option value="${Number(iso.id)}">${esc(iso.code)}${iso.champignon?' — '+esc(iso.champignon):''}</option>`).join('');
+      el.value=selectedIsolation()?String(selectedIsolation()):'';
     }
+    window.selectIsolationFromLotsFilter=function(value){
+      const main=$('isolation-select');
+      if(main)main.value=String(value||'');
+      selectedIsolationId=Number(value||0);selectedP3Id=0;selectedReadyGrainSourceId=0;resetGrainLotsSourceFilter();
+      ['main-lc-select','create-lc-select','seed-lc-select'].forEach(id=>{const el=$(id);if(el)el.value='';});
+      syncLcSelects();renderStats();renderValidP3s();renderValidLcs();renderReadyGrainSources();renderBatches();renderUnits();renderPreparedUnits();renderGrainLotsManager();updateSeedSourceMode();
+    };
+    function resetGrainLotsSourceFilter(){grainLotsSourceFilter='ALL';document.querySelectorAll('#grain-lots-source-tabs .grain-lots-source-tab').forEach(btn=>btn.classList.toggle('active',btn.dataset.source==='ALL'));}
     window.setGrainLotsSourceFilter=function(type){grainLotsSourceFilter=['P3','LC','GRAIN'].includes(type)?type:'ALL';document.querySelectorAll('#grain-lots-source-tabs .grain-lots-source-tab').forEach(btn=>btn.classList.toggle('active',btn.dataset.source===grainLotsSourceFilter));renderGrainLotsManager();};
-    function grainLotMatchesSource(b){if(grainLotsSourceFilter==='ALL')return true;const list=batchUnits(b).filter(u=>isInoculatedUnit(u));return list.some(u=>inoculationSourceTypeOf(u)===grainLotsSourceFilter);}
-    function grainLotSearchText(b){const list=batchUnits(b);return normalizeText([b?.code,grainLotIsoCode(b),b?.champignon,batchSourceText(b),...list.flatMap(u=>[u.code,u.espece,u.champignon,sourceMyceliumText(u),u.intended_customer])].join(' '));}
-    function grainLotVisibleUnits(b){const q=normalizeText($('grain-lots-search')?.value||'');const list=batchUnits(b);if(!q)return list;const batchMatch=grainLotSearchText(b).includes(q);if(batchMatch)return list;return list.filter(u=>normalizeText([u.code,u.espece,u.champignon,sourceMyceliumText(u),u.intended_customer].join(' ')).includes(q));}
+    function grainLotMatchesSource(b){
+      const list=cascadeUnitsForLots(b).filter(u=>isInoculatedUnit(u));
+      if(!list.length)return false;
+      if(grainLotsSourceFilter==='ALL')return true;
+      return list.some(u=>inoculationSourceTypeOf(u)===grainLotsSourceFilter);
+    }
+    function grainLotSearchText(b){const list=cascadeUnitsForLots(b);return normalizeText([b?.code,grainLotIsoCode(b),b?.champignon,batchSourceText(b),...list.flatMap(u=>[u.code,u.espece,u.champignon,sourceMyceliumText(u),u.intended_customer])].join(' '));}
+    function grainLotVisibleUnits(b){
+      const q=normalizeText($('grain-lots-search')?.value||'');
+      let list=cascadeUnitsForLots(b);
+      if(grainLotsSourceFilter!=='ALL')list=list.filter(u=>isInoculatedUnit(u)&&inoculationSourceTypeOf(u)===grainLotsSourceFilter);
+      if(!q)return list;
+      const batchCodeMatch=normalizeText([b?.code,grainLotIsoCode(b),b?.champignon].join(' ')).includes(q);
+      if(batchCodeMatch)return list;
+      return list.filter(u=>normalizeText([u.code,u.espece,u.champignon,sourceMyceliumText(u),u.intended_customer].join(' ')).includes(q));
+    }
     function grainLotUnitActions(u){const id=Number(u.id);const st=canonicalGrainStatus(u.statut);const canStock=!['SUPPRIME','VENDU','CONTAMINE'].includes(st);const canDelete=['admin','operator'].includes(currentGrainRole());return `<div class="grain-lot-unit-actions"><button type="button" class="btn-main btn-orange" onclick="openJournalForUnit(${id})">📒 Journal</button><button type="button" class="btn-main btn-blue" ${canStock?'':'disabled'} onclick="stockUnit(${id})">📦 Stockage</button><button type="button" class="btn-main btn-grey" onclick="openSummaryForUnit(${id})">📋 Résumé</button><button type="button" class="btn-main btn-purple" onclick="printGrainUnitLabelsById(${id})">🏷️ Étiquette</button>${canDelete?`<button type="button" class="btn-main btn-red" onclick="deleteGrainUnit(${id})">🗑️ Supprimer sac</button>`:''}</div>`;}
     function renderGrainLotsManager(){
       const box=$('grain-lots-manager-body');if(!box)return;syncGrainLotsIsolationFilter();
-      const isoId=Number($('grain-lots-iso-filter')?.value||0), q=normalizeText($('grain-lots-search')?.value||'');
-      const rows=batches.filter(b=>!isoId||grainLotIsoId(b)===isoId).filter(grainLotMatchesSource).filter(b=>!q||grainLotSearchText(b).includes(q));
+      const q=normalizeText($('grain-lots-search')?.value||'');
+      const rows=batches.filter(b=>grainLotMatchesSource(b)).filter(b=>!q||grainLotSearchText(b).includes(q));
       if(!rows.length){box.innerHTML='<div class="grain-lot-empty">Aucun lot grain ne correspond aux filtres sélectionnés.</div>';return;}
-      box.innerHTML=rows.map(b=>{const list=grainLotVisibleUnits(b),all=batchUnits(b),id=Number(b.id||0),totalKg=all.reduce((n,u)=>n+Number(u.capacity_final_kg||0),0),statuses=[...new Set(all.map(u=>canonicalGrainStatus(u.statut)).filter(Boolean))];return `<div class="grain-lot-card" id="grain-lot-card-${id}"><div class="grain-lot-head"><div><div class="grain-lot-code">${esc(b.code||'Lot grain')}</div><div class="grain-lot-meta">${esc(grainLotIsoCode(b))} · ${esc(b.champignon||all[0]?.champignon||'—')}</div></div><div><strong>${all.length}</strong> pot(s)/sac(s)<div class="grain-lot-meta">${totalKg.toFixed(2).replace(/\.00$/,'')} kg au total</div></div><div>${statuses.length===1?statusBadge(statuses[0]):'<span class="badge-pill muted">Mixte</span>'}<div class="grain-lot-meta">Source : ${esc(batchSourceText(b))}</div></div><div class="grain-lot-actions"><button type="button" class="btn-main btn-light" onclick="toggleGrainLot(${id})">▾ Voir sacs/pots</button><button type="button" class="btn-main btn-grey" onclick="openGrainLotSummary(${id})">📋 Résumé lot</button><button type="button" class="btn-main btn-purple" onclick="printGrainLotLabels(${id})">🏷️ Étiquettes</button><button type="button" class="btn-main btn-red" onclick="deleteGrainLot(${id})">🗑️ Supprimer lot</button></div></div><div class="grain-lot-units">${list.length?list.map(u=>`<div class="grain-lot-unit"><div><div class="grain-lot-unit-code">${esc(u.code||'—')}</div><div class="grain-lot-unit-source">${esc(u.container_type||'—')} · ${esc(capKg(u.capacity_final_kg))} · ${statusBadge(u.statut)}</div></div><div class="grain-lot-unit-source">${sourceMyceliumHtml(u)}</div><div class="grain-lot-unit-source">Semis : ${esc(fmtDateTime(semisDateTimeOf(u)))}</div>${grainLotUnitActions(u)}</div>`).join(''):'<div class="grain-lot-empty" style="margin:12px">Aucune unité ne correspond à la recherche.</div>'}</div></div>`;}).join('');
+      box.innerHTML=rows.map(b=>{const list=grainLotVisibleUnits(b),all=cascadeUnitsForLots(b),id=Number(b.id||0),totalKg=all.reduce((n,u)=>n+Number(u.capacity_final_kg||0),0),statuses=[...new Set(all.map(u=>canonicalGrainStatus(u.statut)).filter(Boolean))];return `<div class="grain-lot-card" id="grain-lot-card-${id}"><div class="grain-lot-head"><div><div class="grain-lot-code">${esc(b.code||'Lot grain')}</div><div class="grain-lot-meta">${esc(grainLotIsoCode(b))} · ${esc(b.champignon||all[0]?.champignon||'—')}</div></div><div><strong>${all.length}</strong> pot(s)/sac(s)<div class="grain-lot-meta">${totalKg.toFixed(2).replace(/\.00$/,'')} kg au total</div></div><div>${statuses.length===1?statusBadge(statuses[0]):'<span class="badge-pill muted">Mixte</span>'}<div class="grain-lot-meta">Source : ${esc(batchSourceText(b))}</div></div><div class="grain-lot-actions"><button type="button" class="btn-main btn-light" onclick="toggleGrainLot(${id})">▾ Voir sacs/pots</button><button type="button" class="btn-main btn-grey" onclick="openGrainLotSummary(${id})">📋 Résumé lot</button><button type="button" class="btn-main btn-purple" onclick="printGrainLotLabels(${id})">🏷️ Étiquettes</button><button type="button" class="btn-main btn-red" onclick="deleteGrainLot(${id})">🗑️ Supprimer lot</button></div></div><div class="grain-lot-units">${list.length?list.map(u=>`<div class="grain-lot-unit"><div><div class="grain-lot-unit-code">${esc(u.code||'—')}</div><div class="grain-lot-unit-source">${esc(u.container_type||'—')} · ${esc(capKg(u.capacity_final_kg))} · ${statusBadge(u.statut)}</div></div><div class="grain-lot-unit-source">${sourceMyceliumHtml(u)}</div><div class="grain-lot-unit-source">Semis : ${esc(fmtDateTime(semisDateTimeOf(u)))}</div>${grainLotUnitActions(u)}</div>`).join(''):'<div class="grain-lot-empty" style="margin:12px">Aucune unité ne correspond à la recherche.</div>'}</div></div>`;}).join('');
     }
     window.renderGrainLotsManager=renderGrainLotsManager;
     window.toggleGrainLot=function(id){$('grain-lot-card-'+Number(id))?.classList.toggle('open');};
@@ -875,6 +897,28 @@
     function filteredBatches(){return batches.filter(b=>isolationMatches(b));}
     function filteredUnits(){return units.filter(u=>isolationMatches(u));}
     function filteredP3s(){const iso=selectedIsolation();return validP3s.filter(p=>!iso||Number(p.isolement_id||0)===iso);}
+    function selectedLcRecord(){return selectedLcFromSelect('main-lc-select');}
+    function unitMatchesSelectedLc(u){
+      const lc=selectedLcRecord();
+      if(!lc)return true;
+      if(Number(u?.lc_lot_id||0)!==Number(lc.lc_lot_id||0))return false;
+      return !lc.lc_pot_id || Number(u?.lc_pot_id||0)===Number(lc.lc_pot_id||0);
+    }
+    function unitMatchesCascade(u,{includeReadySource=true}={}){
+      const iso=selectedIsolation(),p3=selectedP3();
+      if(iso && isoIdFromAny(u)!==iso)return false;
+      if(p3 && Number(u?.source_petri_id||0)!==p3)return false;
+      if(!unitMatchesSelectedLc(u))return false;
+      if(includeReadySource && selectedReadyGrainSourceId){
+        if(inoculationSourceTypeOf(u)!=='GRAIN')return false;
+        if(Number(u?.source_grain_unit_id||0)!==Number(selectedReadyGrainSourceId))return false;
+      }
+      return true;
+    }
+    function filteredReadyGrainSources(){
+      return units.filter(u=>canonicalGrainStatus(u?.statut)==='PRET' && unitMatchesCascade(u,{includeReadySource:false}));
+    }
+    function cascadeUnitsForLots(b){return batchUnits(b).filter(u=>unitMatchesCascade(u));}
     function isolationLabelFrom(id){
       id=Number(id||0); if(!id)return '';
       const lc=validLcs.find(x=>isoIdFromAny(x)===id);
@@ -980,7 +1024,7 @@ Le pot/sac sera retiré de la liste active, mais restera conservé dans la base 
       const el=$('isolation-select'); if(!el)return;
       const list=buildIsolationList();
       const old=String(el.value||selectedIsolationId||'');
-      el.innerHTML='<option value="">Choisir une isolation</option>';
+      el.innerHTML='<option value="">Toutes les isolations</option>';
       list.forEach(iso=>{
         const opt=document.createElement('option');
         opt.value=iso.id;
@@ -1086,13 +1130,12 @@ Le pot/sac sera retiré de la liste active, mais restera conservé dans la base 
     function renderValidP3s(){
       const box=$('valid-p3-container'); if(!box)return;
       const iso=selectedIsolation();
-      if(!iso){box.innerHTML='';return;}
       const rows=filteredP3s();
       if(!rows.length){box.innerHTML='<div class="alert-box alert-orange">Aucun P3 validé/piquable trouvé pour cette isolation.</div>';return;}
       box.innerHTML=rows.map(p=>{
         const id=Number(p.petri_id||0);
         const selected=selectedP3()===id;
-        const lcCount=validLcs.filter(l=>Number(l.source_petri_id||0)===id&&Number(l.parent_iso_id||0)===iso).length;
+        const lcCount=validLcs.filter(l=>Number(l.source_petri_id||0)===id&&(!iso||Number(l.parent_iso_id||0)===iso)).length;
         return `<div class="unit-card ${selected?'selected':''}" onclick="selectP3(${id})"><strong>${esc(p.iso_code||'ISO')} — P3-${esc(id)}</strong><div class="small-line">${esc(p.champignon||'—')} · jour ${esc(p.last_day??'—')} · note ${esc(p.visual_note20??'—')}/20</div><div class="small-line">LC validées issues de ce P3 : <strong>${lcCount}</strong></div><div class="small-line">${p.already_transferred?'Déjà transféré vers LC':'Disponible pour LC'}</div></div>`;
       }).join('');
     }
@@ -1100,7 +1143,6 @@ Le pot/sac sera retiré de la liste active, mais restera conservé dans la base 
     function renderValidLcs(){
       const box=$('valid-lc-container');
       const iso=selectedIsolation();
-      if(!iso){box.innerHTML='';updateLcActionState();return;}
       const lcs=filteredLcs();
       if(!validLcs.length){
         box.innerHTML='<div class="alert-box alert-orange">Aucune LC validée trouvée pour le moment. Vous pouvez valider une LC dans le journal LC, ou utiliser le mode P3 direct lors du semencement.</div>';
@@ -1113,7 +1155,7 @@ Le pot/sac sera retiré de la liste active, mais restera conservé dans la base 
         return;
       }
       const selectedKey=$('main-lc-select')?.value||'';
-      let html='<div class="lc-stock-card"><div class="lc-stock-title">✅ LC validées de l’isolation sélectionnée</div><div class="lc-stock-table-wrap"><table class="lc-stock-table"><thead><tr><th>LC</th><th>Pot LC</th><th>P3 associé</th><th>Isolation</th><th>Volume</th><th>Statut</th><th>Action</th></tr></thead><tbody>';
+      let html='<div class="lc-stock-card"><div class="lc-stock-title">✅ '+(iso?'LC validées de l’isolation sélectionnée':'Toutes les LC validées')+'</div><div class="lc-stock-table-wrap"><table class="lc-stock-table"><thead><tr><th>LC</th><th>Pot LC</th><th>P3 associé</th><th>Isolation</th><th>Volume</th><th>Statut</th><th>Action</th></tr></thead><tbody>';
       lcs.forEach(lc=>{
         const key=lcKey(lc);
         const selected=selectedKey===key;
@@ -1124,10 +1166,23 @@ Le pot/sac sera retiré de la liste active, mais restera conservé dans la base 
       updateLcActionState();
     }
 
+    function renderReadyGrainSources(){
+      const box=$('ready-grain-container');if(!box)return;
+      const rows=filteredReadyGrainSources();
+      if(selectedReadyGrainSourceId && !rows.some(u=>Number(u.id)===Number(selectedReadyGrainSourceId)))selectedReadyGrainSourceId=0;
+      if(!rows.length){box.innerHTML='<div class="alert-box alert-orange">Aucun pot/sac grain au statut Prêt pour cette sélection.</div>';const banner=$('selected-ready-grain-banner');if(banner){banner.classList.remove('show');banner.innerHTML='';}return;}
+      box.innerHTML=rows.map(u=>{const selected=Number(selectedReadyGrainSourceId)===Number(u.id);return `<div class="unit-card ${selected?'selected':''}" onclick="selectReadyGrainSource(${Number(u.id)})"><strong>${esc(u.code||('Grain #'+u.id))}</strong><div class="small-line">${esc(u.container_type||'—')} · ${esc(capKg(u.capacity_final_kg))} · ${esc(u.champignon||'—')}</div><div class="small-line">Source : ${esc(sourceMyceliumText(u))}</div><div class="small-line"><span class="badge-pill ok">Prêt</span>${selected?' · sélectionné comme source grain → grain':''}</div></div>`;}).join('');
+      const banner=$('selected-ready-grain-banner'),selected=rows.find(u=>Number(u.id)===Number(selectedReadyGrainSourceId));
+      if(banner){if(selected){banner.classList.add('show');banner.innerHTML=`✅ Grain source sélectionné : <strong>${esc(selected.code)}</strong>. Les lots affichés ci-dessous sont ceux inoculés avec ce sac/pot.`;}else{banner.classList.remove('show');banner.innerHTML='';}}
+    }
+    window.selectReadyGrainSource=function(id){selectedReadyGrainSourceId=Number(selectedReadyGrainSourceId)===Number(id)?0:Number(id||0);renderReadyGrainSources();renderGrainLotsManager();syncGrainSourceSelect();};
+
     window.selectP3=function(id){
-      selectedP3Id=Number(id||0);
+      selectedP3Id=Number(id||0);selectedReadyGrainSourceId=0;resetGrainLotsSourceFilter();
+      const p=validP3s.find(x=>Number(x.petri_id||0)===selectedP3Id);
+      if(p&&Number(p.isolement_id||0)){selectedIsolationId=Number(p.isolement_id);if($('isolation-select'))$('isolation-select').value=String(selectedIsolationId);}
       const main=$('main-lc-select'); if(main) main.value='';
-      syncLcSelects();renderValidP3s();renderValidLcs();renderBatches();renderUnits();renderPreparedUnits();renderStats();
+      syncLcSelects();renderValidP3s();renderValidLcs();renderReadyGrainSources();renderBatches();renderUnits();renderPreparedUnits();renderStats();renderGrainLotsManager();
       $('main-message').innerHTML='✅ P3 sélectionné. Pour le semencement, vous pouvez utiliser une LC validée issue de ce P3 ou inoculer directement depuis sa gélose.';
       updateSeedSourceMode();
     }
@@ -1136,11 +1191,16 @@ Le pot/sac sera retiré de la liste active, mais restera conservé dans la base 
       const lc=validLcs.find(l=>lcKey(l)===key);
       if(lc && selectedIsolation() && Number(lc.parent_iso_id||0)!==selectedIsolation())return alert('Cette LC ne correspond pas à l’isolation sélectionnée.');
       const main=$('main-lc-select');
+      if(lc){
+        selectedReadyGrainSourceId=0;resetGrainLotsSourceFilter();
+        if(Number(lc.parent_iso_id||0)){selectedIsolationId=Number(lc.parent_iso_id);if($('isolation-select'))$('isolation-select').value=String(selectedIsolationId);}
+        if(Number(lc.source_petri_id||0))selectedP3Id=Number(lc.source_petri_id);
+      }
       if(main) main.value=key;
       if($('create-lc-select')) $('create-lc-select').value=key;
       if($('seed-lc-select')) $('seed-lc-select').value=key;
       updateLcActionState();
-      renderValidLcs();
+      renderValidP3s();renderValidLcs();renderReadyGrainSources();renderGrainLotsManager();renderStats();
       $('main-message').innerHTML='✅ LC sélectionnée. Elle sera utilisée comme source mycélium au moment du semencement.';
     }
 
@@ -1490,7 +1550,7 @@ Le pot/sac sera retiré de la liste active, mais restera conservé dans la base 
           inoculated_at:semisDateTime,
           inoculation_created_at:semisDateTime,
           inoculation_volume_ml:vol,
-          statut:'ENSEMENCE'
+          statut:'EN_INCUBATION'
         };
       });
       const payload={
@@ -1757,7 +1817,7 @@ function startGrainInlineQrCamera(){
       });
     }
 
-    async function loadAll(renderPanels=true){try{const results=await Promise.allSettled([loadValidatedLcs(),loadReadyP3s(),getJSON('/api/grain-batches'),getJSON('/api/grain-units'),getJSON('/api/grain-protocols')]); if(results[0].status==='fulfilled')validLcs=Array.isArray(results[0].value)?results[0].value:[]; else throw results[0].reason; validP3s=results[1].status==='fulfilled'&&Array.isArray(results[1].value)?results[1].value:[]; batches=results[2].status==='fulfilled'&&Array.isArray(results[2].value)?results[2].value:[]; units=results[3].status==='fulfilled'&&Array.isArray(results[3].value)?results[3].value:[]; protocols=results[4].status==='fulfilled'?results[4].value:protocols; syncLcSelects();renderStats();renderValidP3s();renderValidLcs();renderBatches();renderUnits();renderPreparedUnits();renderProtocols();renderGrainLotsManager();if(results[2].status==='rejected'||results[3].status==='rejected'){$('main-message').innerHTML='Les LC validées sont chargées. Pour créer/ensemencer les pots/sacs grain, remplace aussi <strong>server.js</strong> par celui du ZIP puis redémarre Node.';}}catch(e){$('valid-lc-container').innerHTML='<div class="alert-box alert-red">Erreur chargement API : '+esc(apiErrorMessage(e))+'<br>Vérifie que le serveur est lancé et que la base PostgreSQL est accessible.</div>';console.error(e)}}
+    async function loadAll(renderPanels=true){try{const results=await Promise.allSettled([loadValidatedLcs(),loadReadyP3s(),getJSON('/api/grain-batches'),getJSON('/api/grain-units'),getJSON('/api/grain-protocols')]); if(results[0].status==='fulfilled')validLcs=Array.isArray(results[0].value)?results[0].value:[]; else throw results[0].reason; validP3s=results[1].status==='fulfilled'&&Array.isArray(results[1].value)?results[1].value:[]; batches=results[2].status==='fulfilled'&&Array.isArray(results[2].value)?results[2].value:[]; units=results[3].status==='fulfilled'&&Array.isArray(results[3].value)?results[3].value:[]; protocols=results[4].status==='fulfilled'?results[4].value:protocols; syncLcSelects();renderStats();renderValidP3s();renderValidLcs();renderReadyGrainSources();renderBatches();renderUnits();renderPreparedUnits();renderProtocols();renderGrainLotsManager();if(results[2].status==='rejected'||results[3].status==='rejected'){$('main-message').innerHTML='Les LC validées sont chargées. Pour créer/ensemencer les pots/sacs grain, remplace aussi <strong>server.js</strong> par celui du ZIP puis redémarre Node.';}}catch(e){$('valid-lc-container').innerHTML='<div class="alert-box alert-red">Erreur chargement API : '+esc(apiErrorMessage(e))+'<br>Vérifie que le serveur est lancé et que la base PostgreSQL est accessible.</div>';console.error(e)}}
 
     // If the user returns from the grain journal with the browser Back button,
     // the page may be restored from the back/forward cache. Refresh once in that
@@ -1781,8 +1841,8 @@ function startGrainInlineQrCamera(){
       $('btn-show-seed')?.addEventListener('click',()=>{showPanel('panel-seed');updateSeedSourceMode();renderPreparedUnits();});
       $('btn-show-protocol')?.addEventListener('click',()=>showPanel('panel-protocol'));
       $('btn-print-selected-labels')?.addEventListener('click',printCurrentGrainLabels);
-      $('isolation-select')?.addEventListener('change',()=>{selectedIsolationId=Number($('isolation-select').value||0);selectedP3Id=0;grainBatchPage=1;grainHistoryPage=1;['main-lc-select','create-lc-select','seed-lc-select'].forEach(id=>{const el=$(id);if(el)el.value='';});syncLcSelects();renderStats();renderValidP3s();renderValidLcs();renderBatches();renderUnits();renderPreparedUnits();renderGrainLotsManager();updateSeedSourceMode();});
-      $('main-lc-select')?.addEventListener('change',()=>{const v=$('main-lc-select').value;if($('create-lc-select'))$('create-lc-select').value=v;if($('seed-lc-select'))$('seed-lc-select').value=v;updateLcActionState();renderValidLcs();});
+      $('isolation-select')?.addEventListener('change',()=>{selectedIsolationId=Number($('isolation-select').value||0);selectedP3Id=0;selectedReadyGrainSourceId=0;resetGrainLotsSourceFilter();grainBatchPage=1;grainHistoryPage=1;['main-lc-select','create-lc-select','seed-lc-select'].forEach(id=>{const el=$(id);if(el)el.value='';});syncLcSelects();renderStats();renderValidP3s();renderValidLcs();renderReadyGrainSources();renderBatches();renderUnits();renderPreparedUnits();renderGrainLotsManager();updateSeedSourceMode();});
+      $('main-lc-select')?.addEventListener('change',()=>{const v=$('main-lc-select').value;selectedReadyGrainSourceId=0;resetGrainLotsSourceFilter();if($('create-lc-select'))$('create-lc-select').value=v;if($('seed-lc-select'))$('seed-lc-select').value=v;updateLcActionState();renderValidLcs();renderReadyGrainSources();renderGrainLotsManager();renderStats();});
       $('container-sac').addEventListener('change',()=>syncContainerChoice('SAC'));
       $('container-pot').addEventListener('change',()=>syncContainerChoice('POT'));
       ['capacity-final','wheat-kg','water-l','nb-units'].forEach(id=>$(id).addEventListener('input',updateCreatePreview));
