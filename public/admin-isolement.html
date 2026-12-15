@@ -2363,18 +2363,22 @@
 <title>Étiquette ${safe(codeActuel)}</title>
 <style>
   *{box-sizing:border-box}html,body{margin:0;padding:0}body{font-family:Arial,sans-serif;padding:5mm;background:#fff;color:#222;}
-  .label{width:60mm;min-height:40mm;margin:0;padding:4mm;border:0.35mm dashed #777;border-radius:3mm;display:grid;grid-template-columns:minmax(0,1fr) 18mm;gap:2mm;align-items:center;overflow:hidden;break-inside:avoid;page-break-inside:avoid;text-align:left;}
-  .info{min-width:0}.brand{font-size:8pt;line-height:1.1;font-weight:900;color:#1f7a41;margin:0 0 1.2mm;white-space:nowrap}.line{width:100%;font-size:6.2pt;line-height:1.16;margin:0 0 0.8mm;overflow-wrap:anywhere}.bio{background:#eef8f1;border-left:0.7mm solid #2fa35a;padding:0.55mm 0.7mm;border-radius:1mm}.qrbox{text-align:center;line-height:1;align-self:center}.qrbox svg{width:18mm;height:18mm;display:block;margin:0 auto}.qrtext{font-size:4.6pt;line-height:1.1;margin-top:0.5mm;max-width:18mm;overflow-wrap:anywhere}.value{font-weight:900}@page{size:A4 portrait;margin:5mm}@media print{body{padding:0}.label{break-inside:avoid;page-break-inside:avoid}}
+  .label{width:60mm;min-height:40mm;margin:0;padding:4mm;border:0.35mm dashed #777;border-radius:3mm;display:grid;grid-template-columns:minmax(0,1fr) 18mm;gap:2mm;align-items:start;overflow:hidden;break-inside:avoid;page-break-inside:avoid;text-align:left;}
+  .info{min-width:0;display:flex;flex-direction:column;gap:0.8mm}.brand{font-size:8pt;line-height:1.1;font-weight:900;color:#1f7a41;margin:0 0 1.2mm;white-space:nowrap}.line{width:100%;font-size:6.2pt;line-height:1.16;margin:0;overflow-wrap:anywhere}.bio{background:#eef8f1;border-left:0.7mm solid #2fa35a;padding:0.55mm 0.7mm;border-radius:1mm}.qrcol{min-width:0;display:flex;flex-direction:column;align-items:center;gap:0.8mm}.phase-line{width:100%;font-size:5.6pt;line-height:1.1;text-align:center;font-weight:800;overflow-wrap:anywhere}.qrbox{text-align:center;line-height:1}.qrbox svg{width:16mm;height:16mm;display:block;margin:0 auto}.qrtext{font-size:4.2pt;line-height:1.05;margin-top:0.4mm;max-width:17mm;text-align:center;overflow-wrap:anywhere}.value{font-weight:900}@page{size:A4 portrait;margin:5mm}@media print{body{padding:0}.label{break-inside:avoid;page-break-inside:avoid}}
 </style>
 </head>
 <body>
   <div class="label">
-    <div class="brand">Mycelium Tech Digital</div>
-    ${lignes.join('\n    ')}
-    <div class="line bio"><strong>Espèce :</strong> ${safe(bio.espece)}</div>
-    <div class="line bio"><strong>Variété :</strong> ${safe(extractPetriLabelVariety(bio.champignon))}</div>
-    <div class="line"><strong>Date mise en culture :</strong> ${safe(dateMiseCulture)}</div>
-    <div class="qrbox">${qrSvgFromText(codeActuel)}<div class="qrtext">${safe(codeActuel)}</div></div>
+    <div class="info">
+      <div class="brand">Mycelium Tech Digital</div>
+      <div class="line bio"><strong>Espèce :</strong> ${safe(bio.espece)}</div>
+      <div class="line bio"><strong>Variété :</strong> ${safe(extractPetriLabelVariety(bio.champignon))}</div>
+      <div class="line"><strong>Date mise en culture :</strong> ${safe(dateMiseCulture)}</div>
+    </div>
+    <div class="qrcol">
+      ${lignes.join('\n      ').replace(/class="line"/g,'class="phase-line"')}
+      <div class="qrbox">${qrSvgFromText(codeActuel)}<div class="qrtext">${safe(codeActuel)}</div></div>
+    </div>
   </div>
 <script>
   window.onload = function(){ setTimeout(function(){ window.print(); }, 250); };
@@ -2444,11 +2448,11 @@
           return `
   <div class="label">
     <div class="info"><div class="brand">Mycelium Tech Digital</div>
-    ${buildLineage(p)}
     <div class="line bio"><strong>Espèce :</strong> ${safe(bio.espece)}</div>
     <div class="line bio"><strong>Variété :</strong> ${safe(extractPetriLabelVariety(bio.champignon))}</div>
     <div class="line"><strong>Date mise en culture :</strong> ${safe(dateCulture)}</div></div>
-    <div class="qrbox">${qrSvgFromText(makeCode(p))}<div class="qrtext">${safe(makeCode(p))}</div></div>
+    <div class="qrcol">${buildLineage(p).replace(/class="line"/g,'class="phase-line"')}
+    <div class="qrbox">${qrSvgFromText(makeCode(p))}<div class="qrtext">${safe(makeCode(p))}</div></div></div>
   </div>`;
         }).join("\\n");
 
@@ -2465,7 +2469,7 @@
 <meta charset="utf-8">
 <title>Étiquettes boîtes</title>
 <style>
-  *{box-sizing:border-box}html,body{margin:0;padding:0}body{font-family:Arial,sans-serif;padding:8mm;background:#fff;color:#222}.sheet{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5mm;align-items:start}.label{width:100%;min-height:60mm;padding:4mm;border:1px dashed #777;border-radius:3mm;display:grid;grid-template-columns:minmax(0,1fr) 24mm;gap:4mm;align-items:center;overflow:hidden;break-inside:avoid;page-break-inside:avoid}.info{min-width:0}.brand{font-size:12px;font-weight:900;color:#1f7a41;margin-bottom:2mm}.line{font-size:8.5px;line-height:1.25;margin-bottom:1.2mm;overflow-wrap:anywhere}.bio{background:#eef8f1;border-left:3px solid #2fa35a;padding:1mm;border-radius:2mm}.qrbox{text-align:center;align-self:center}.qrbox svg{width:24mm;height:24mm;display:block;margin:0 auto}.qrtext{font-size:7px;text-align:center;overflow-wrap:anywhere;margin-top:1mm}@page{size:A4 portrait;margin:8mm}@media print{body{padding:0}.sheet{gap:4mm}.label{break-inside:avoid;page-break-inside:avoid}}
+  *{box-sizing:border-box}html,body{margin:0;padding:0}body{font-family:Arial,sans-serif;padding:8mm;background:#fff;color:#222}.sheet{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5mm;align-items:start}.label{width:100%;min-height:60mm;padding:4mm;border:1px dashed #777;border-radius:3mm;display:grid;grid-template-columns:minmax(0,1fr) 24mm;gap:4mm;align-items:start;overflow:hidden;break-inside:avoid;page-break-inside:avoid}.info{min-width:0;display:flex;flex-direction:column;gap:1.2mm}.brand{font-size:12px;font-weight:900;color:#1f7a41;margin-bottom:1mm}.line{font-size:8.5px;line-height:1.25;margin:0;overflow-wrap:anywhere}.bio{background:#eef8f1;border-left:3px solid #2fa35a;padding:1mm;border-radius:2mm}.qrcol{min-width:0;display:flex;flex-direction:column;align-items:center;gap:1mm}.phase-line{font-size:7.5px;line-height:1.15;text-align:center;font-weight:800;overflow-wrap:anywhere}.qrbox{text-align:center}.qrbox svg{width:22mm;height:22mm;display:block;margin:0 auto}.qrtext{font-size:7px;text-align:center;overflow-wrap:anywhere;margin-top:1mm}@page{size:A4 portrait;margin:8mm}@media print{body{padding:0}.sheet{gap:4mm}.label{break-inside:avoid;page-break-inside:avoid}}
 </style>
 </head>
 <body><div class="sheet">
