@@ -2866,6 +2866,7 @@ ${labels}
             '<a class="button-primary" style="width:auto;margin:0;text-decoration:none;" href="' + htmlEscape(journalHref) + '">📅 Ouvrir journal</a>' +
             '<button class="btn-label-print" onclick="printPetriLabelById(' + Number(petri.id) + ')">🖨️ Étiquette</button>' +
             '<button type="button" class="btn-petri-exhausted" onclick="markPetriExhausted(' + Number(petri.id) + ')">✓ Épuisé</button>' +
+            '<button type="button" class="btn-action" style="background:#c0392b;color:#fff;padding:10px 16px;margin:0;" onclick="closeStockSummaryModal(); openPetriDeleteModal(' + Number(petri.id) + ')">🗑️ Supprimer</button>' +
           '</div>' +
           '<h5 style="margin-top:18px;">📸 Album photo</h5>' +
           (album.length ? '<div class="stock-photo-grid">' + album.map(function(ph) { return '<div><a href="' + htmlEscape(ph.file_url) + '" target="_blank"><img src="' + htmlEscape(ph.file_url) + '" alt="photo boîte"></a><button type="button" onclick="deletePetriSummaryPhoto(' + Number(petri.id) + ',' + Number(ph.id) + ')" style="width:100%;margin-top:6px;padding:7px;border:0;border-radius:6px;background:#c0392b;color:white;font-weight:700;cursor:pointer;">🗑️ Supprimer</button></div>'; }).join('') + '</div>' : '<p style="color:#777;">Aucune photo enregistrée pour cette boîte.</p>');

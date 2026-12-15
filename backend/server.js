@@ -1677,6 +1677,9 @@ async function ensurePetriDeletionWorkflowSchema() {
       deleted_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     ALTER TABLE petri_deletion_history ADD COLUMN IF NOT EXISTS evidence_bucket TEXT NOT NULL DEFAULT 'petrie_issue_delete';
+    ALTER TABLE petri_deletion_history DROP CONSTRAINT IF EXISTS petri_deletion_history_deletion_mode_check;
+    ALTER TABLE petri_deletion_history ADD CONSTRAINT petri_deletion_history_deletion_mode_check
+      CHECK (deletion_mode IN ('admin_direct','operator_approved','exhausted'));
     CREATE INDEX IF NOT EXISTS ix_petri_deletion_history_deleted_at
       ON petri_deletion_history(deleted_at DESC);
     CREATE INDEX IF NOT EXISTS ix_petri_deletion_history_petri_id
@@ -8025,6 +8028,113 @@ app.post("/api/petris/:id/stock-frigo", handleStockFrigo);
 app.put("/api/petris/:id/stock-frigo", handleStockFrigo);
 app.post("/api/petris/:id/conservation-frigorifique", handleStockFrigo);
 app.put("/api/petris/:id/conservation-frigorifique", handleStockFrigo);
+
+// POST /api/petris/:id/exhausted
+// Etat terminal pour une boite Petri deja stockee au froid.
+// L'historique et les journaux restent conserves; seule la boite quitte les listes actives.
+app.post("/api/petris/:id/exhausted", async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await ensureIsoPetrisStorageSchema();
+    await ensurePetriDeletionWorkflowSchema();
+
+    const petriId = Number(req.params.id);
+    if (!petriId) return res.status(400).json({ success: false, error: "ID Petri invalide." });
+
+    await client.query('BEGIN');
+    const found = await client.query(`
+      SELECT id, isolement_id, parent_id, phase, j0, status, gelose_id, created_at,
+             storage_at, storage_limit_at, deleted_at, deleted_reason
+      FROM iso_petris
+      WHERE id=$1
+      FOR UPDATE
+    `, [petriId]);
+
+    if (!found.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, error: "Boite de Petri introuvable." });
+    }
+
+    const petri = found.rows[0];
+    if (petri.deleted_at) {
+      const alreadyExhausted = String(petri.deleted_reason || '').trim().toLowerCase() === 'epuise' ||
+        String(petri.deleted_reason || '').trim().toLowerCase() === 'épuisé';
+      await client.query('ROLLBACK');
+      if (alreadyExhausted) return res.json({ success: true, already_exhausted: true, petri });
+      return res.status(409).json({ success: false, error: "Cette boite est deja retiree des listes actives." });
+    }
+
+    const status = String(petri.status || '').trim().toUpperCase();
+    const coldStatuses = ['STOCK_FRIGO','CONSERVATION_FRIGORIFIQUE','STOCK','CONSERVATION'];
+    if (!petri.storage_at && !coldStatuses.includes(status)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        success: false,
+        error: "Cette boite doit etre en conservation frigorifique avant d'etre marquee Epuise."
+      });
+    }
+
+    const reason = 'Epuisé';
+    const updatedRes = await client.query(`
+      UPDATE iso_petris
+         SET status='EPUISE', deleted_at=now(), deleted_reason=$2
+       WHERE id=$1 AND deleted_at IS NULL
+       RETURNING id, isolement_id, parent_id, phase, j0, status, gelose_id, created_at,
+                 storage_at, storage_limit_at, deleted_at, deleted_reason
+    `, [petriId, reason]);
+    if (!updatedRes.rows.length) throw new Error("La boite n'a pas pu etre marquee Epuise.");
+
+    const now = new Date();
+    await insertPetriDeletionHistory(client, {
+      petri,
+      petriCode: petriDeletionCode(petri),
+      reason,
+      requestedBy: req.adminSession?.userId || null,
+      requestedByName: req.adminSession?.username || 'Utilisateur',
+      requestedByRole: req.adminSession?.role || 'operator',
+      requestedAt: now,
+      approvedBy: req.adminSession?.userId || null,
+      approvedByName: req.adminSession?.username || 'Utilisateur',
+      approvedAt: now,
+      deletionMode: 'exhausted',
+      contextData: {
+        action: 'exhausted',
+        j0: petri.j0,
+        status_before: petri.status,
+        storage_at: petri.storage_at,
+        storage_limit_at: petri.storage_limit_at,
+        gelose_id: petri.gelose_id,
+        parent_id: petri.parent_id
+      }
+    });
+
+    // Une demande de suppression en attente n'a plus lieu d'etre une fois la boite epuisee.
+    await client.query(`
+      UPDATE petri_deletion_requests
+         SET status='cancelled', reviewed_by=$2, reviewed_by_name=$3, reviewed_at=now(),
+             review_note=COALESCE(NULLIF(review_note,''),'Annulee automatiquement: boite marquee Epuise')
+       WHERE petri_id=$1 AND status='pending'
+    `, [petriId, req.adminSession?.userId || null, req.adminSession?.username || 'Utilisateur']);
+
+    await client.query('COMMIT');
+
+    await recordProductionActivity(req, {
+      module: 'petri',
+      actionType: 'modified',
+      itemId: petriId,
+      itemLabel: petriDeletionCode(petri),
+      details: { action: 'exhausted', reason, status_before: petri.status, status_after: 'EPUISE' }
+    });
+
+    return res.json({ success: true, exhausted: updatedRes.rows[0] });
+  } catch (e) {
+    try { await client.query('ROLLBACK'); } catch (_) {}
+    console.error('POST /api/petris/:id/exhausted', e);
+    return res.status(500).json({ success: false, error: e.message });
+  } finally {
+    client.release();
+  }
+});
 
 // POST /api/petris/:id/deletion-request
 // Operateur: demande d'approbation. Admin: suppression immediate.
