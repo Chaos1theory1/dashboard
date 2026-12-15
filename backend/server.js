@@ -4901,6 +4901,8 @@ async function ensureLcPotWorkflowSchema() {
   await realPool.query(`ALTER TABLE lc_pots ADD COLUMN IF NOT EXISTS fridge_storage_days INTEGER DEFAULT 60`);
   await realPool.query(`ALTER TABLE lc_pots ADD COLUMN IF NOT EXISTS fridge_label_printed_at TIMESTAMP`);
   await realPool.query(`ALTER TABLE lc_pots ADD COLUMN IF NOT EXISTS lc_created_date DATE`);
+  await realPool.query(`ALTER TABLE lc_pots ADD COLUMN IF NOT EXISTS exhausted_at TIMESTAMPTZ`);
+  await realPool.query(`ALTER TABLE lc_pots ADD COLUMN IF NOT EXISTS exhausted_by TEXT`);
   await realPool.query(`UPDATE lc_pots p SET lc_created_date = COALESCE(p.lc_created_date, l.j0_date::date, CURRENT_DATE) FROM lc_lots l WHERE l.id=p.lc_lot_id`);
   await realPool.query(`ALTER TABLE lc_pots ALTER COLUMN fridge_storage_days SET DEFAULT 45`);
   await realPool.query(`UPDATE lc_pots p SET code = l.code || '-POT-' || LPAD(p.pot_number::text, 2, '0') FROM lc_lots l WHERE l.id=p.lc_lot_id AND (p.code IS NULL OR p.code='')`);
@@ -5589,7 +5591,7 @@ app.post('/api/lc-workflow/lots/:id/journal', async (req, res) => {
     await client.query('BEGIN');
 
     const pcheck = await client.query(`
-      SELECT p.id,p.pot_number,p.code,
+      SELECT p.id,p.pot_number,p.code,p.status,p.exhausted_at,
              COALESCE(l.j0_date,l.created_at::date) AS j0_date,
              GREATEST(0, CURRENT_DATE - COALESCE(l.j0_date,l.created_at::date))::int AS current_day
       FROM lc_pots p
@@ -5601,6 +5603,10 @@ app.post('/api/lc-workflow/lots/:id/journal', async (req, res) => {
     if (!pcheck.rows.length) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Pot LC introuvable pour ce lot' });
+    }
+    if (String(pcheck.rows[0].status || '').trim().toUpperCase() === 'EPUISE' || pcheck.rows[0].exhausted_at) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'Ce pot LC est épuisé : le suivi journalier est terminé.' });
     }
 
     const existingRequested = await client.query(
@@ -5798,6 +5804,39 @@ app.delete('/api/lc-workflow/lots/:lotId/journal/:journalId/photo', async (req, 
 
 
 // Validation persistante d'un pot LC : test gélose + LC validée
+// Marquer un pot LC comme épuisé : état terminal, sans supprimer son historique.
+app.post('/api/lc-workflow/pots/:id/exhausted', async (req, res) => {
+  try {
+    await ensureLcPotWorkflowSchema();
+    const potId=Number(req.params.id||0);
+    const lotId=Number(req.body?.lc_lot_id||0);
+    if(!potId)return res.status(400).json({error:'id pot LC invalide'});
+    const params=[potId];
+    let lotFilter='';
+    if(lotId){params.push(lotId);lotFilter=` AND lc_lot_id=$${params.length}`;}
+    const found=await pool.query(`SELECT id,lc_lot_id,code,status,deleted_at FROM lc_pots WHERE id=$1${lotFilter} LIMIT 1`,params);
+    if(!found.rows.length||found.rows[0].deleted_at)return res.status(404).json({error:'Pot LC introuvable'});
+    const current=String(found.rows[0].status||'').trim().toUpperCase();
+    if(current==='EPUISE')return res.json({success:true,already_exhausted:true,pot:found.rows[0]});
+    if(['SUPPRIME','CONTAMINE'].includes(current))return res.status(400).json({error:`Impossible de marquer Épuisé un pot au statut ${current}.`});
+    const updated=await pool.query(`
+      UPDATE lc_pots
+         SET status='EPUISE',exhausted_at=COALESCE(exhausted_at,now()),exhausted_by=$2,updated_at=now()
+       WHERE id=$1
+       RETURNING *
+    `,[potId,req.adminSession?.username||'Utilisateur']);
+    await recordProductionActivity(req,{
+      module:'lc',actionType:'modified',itemId:potId,
+      itemLabel:updated.rows[0]?.code||`Pot LC #${potId}`,
+      details:{field:'status',previous_status:current||null,new_status:'EPUISE'}
+    });
+    return res.json({success:true,pot:updated.rows[0]});
+  } catch(e) {
+    console.error('POST /api/lc-workflow/pots/:id/exhausted',e);
+    return res.status(500).json({error:e.message});
+  }
+});
+
 app.post('/api/lc-workflow/pots/:id/validation', async (req, res) => {
   try {
     await ensureLcPotWorkflowSchema();
@@ -6393,6 +6432,7 @@ app.get('/api/grain-lc-valides', async (req, res) => {
       LEFT JOIN iso_petris sp ON sp.id=l.source_petri_id
       WHERE p.deleted_at IS NULL
         AND COALESCE(p.lc_validated, FALSE)=TRUE
+        AND UPPER(BTRIM(COALESCE(p.status,''))) NOT IN ('EPUISE','SUPPRIME','CONTAMINE','REJETE','PERIME','PERIMEE')
       ORDER BY p.lc_validated_at DESC NULLS LAST, l.id DESC, p.pot_number ASC
       LIMIT 500
     `);
