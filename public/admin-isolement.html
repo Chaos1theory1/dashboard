@@ -2363,8 +2363,8 @@
 <title>Étiquette ${safe(codeActuel)}</title>
 <style>
   *{box-sizing:border-box}html,body{margin:0;padding:0}body{font-family:Arial,sans-serif;padding:5mm;background:#fff;color:#222;}
-  .label{width:38mm;height:38mm;margin:0;padding:3.1mm 3.4mm 2.8mm;border:0.35mm dashed #777;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;overflow:hidden;break-inside:avoid;page-break-inside:avoid;text-align:center;}
-  .brand{font-size:5.4pt;line-height:1.05;font-weight:900;color:#1f7a41;margin:0 0 0.7mm;white-space:nowrap}.line{width:100%;font-size:4.4pt;line-height:1.08;margin:0 0 0.45mm;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bio{background:#eef8f1;border-left:0.6mm solid #2fa35a;padding:0.3mm 0.45mm;border-radius:0.8mm}.qrbox{margin-top:0.45mm;text-align:center;line-height:1}.qrbox svg{width:12.8mm;height:12.8mm;display:block;margin:0 auto}.qrtext{font-size:3.4pt;line-height:1.05;margin-top:0.25mm;max-width:25mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.value{font-weight:900}@page{size:A4 portrait;margin:5mm}@media print{body{padding:0}.label{break-inside:avoid;page-break-inside:avoid}}
+  .label{width:60mm;min-height:40mm;margin:0;padding:4mm;border:0.35mm dashed #777;border-radius:3mm;display:grid;grid-template-columns:minmax(0,1fr) 18mm;gap:2mm;align-items:center;overflow:hidden;break-inside:avoid;page-break-inside:avoid;text-align:left;}
+  .info{min-width:0}.brand{font-size:8pt;line-height:1.1;font-weight:900;color:#1f7a41;margin:0 0 1.2mm;white-space:nowrap}.line{width:100%;font-size:6.2pt;line-height:1.16;margin:0 0 0.8mm;overflow-wrap:anywhere}.bio{background:#eef8f1;border-left:0.7mm solid #2fa35a;padding:0.55mm 0.7mm;border-radius:1mm}.qrbox{text-align:center;line-height:1;align-self:center}.qrbox svg{width:18mm;height:18mm;display:block;margin:0 auto}.qrtext{font-size:4.6pt;line-height:1.1;margin-top:0.5mm;max-width:18mm;overflow-wrap:anywhere}.value{font-weight:900}@page{size:A4 portrait;margin:5mm}@media print{body{padding:0}.label{break-inside:avoid;page-break-inside:avoid}}
 </style>
 </head>
 <body>
